@@ -1,5 +1,7 @@
 # XenForo &rarr; Flarum Importer (Phase 2)
 
+![Tallyst Importer](tallyst-importer.png)
+
 The importer takes the unpacked export set (Phase 1, `_migrator/`) and writes it into
 the **Flarum v2** database. Unlike the exporter (READ-ONLY over XF), the importer **WRITES**
 to the Flarum database. **Standalone CLI** — it boots the Flarum container via `site.php` to
