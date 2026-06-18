@@ -73,5 +73,5 @@ for the full phase list and the audit of lossy transformations.
 ## License
 
 [MIT](LICENSE) © 2026 Tallyst — the migrator is free to use, modify and redistribute.
-The companion redirect extension is also MIT; its premium features are gated at
-runtime by a domain license, not by the code license.
+The companion redirect extension is a separate commercial, source-available
+product (gated at runtime by a domain license).
