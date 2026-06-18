@@ -49,7 +49,7 @@ $allOk = $env['ok'] && $dbError === null && $schema !== null && $schema['ok'];
 // --------------------------------------------------------------------------
 if (XFFM_IS_CLI) {
     $mark = static fn(bool $b): string => $b ? '[OK] ' : '[!!] ';
-    echo "XenForo -> Flarum Migrator v" . XFFM_VERSION . " — dashboard (CLI)\n";
+    echo "Tallyst — XenForo -> Flarum Exporter v" . XFFM_VERSION . " — dashboard (CLI)\n";
     echo str_repeat('=', 64) . "\n\n";
 
     echo "ENVIRONMENT\n" . str_repeat('-', 64) . "\n";
@@ -114,13 +114,15 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>XF &rarr; Flarum Migrator</title>
+<title>Tallyst &middot; XF &rarr; Flarum Exporter</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
          background:#0d1117; color:#c9d1d9; padding:24px; }
-  h1 { font-size:18px; margin:0 0 4px; color:#fff; }
+  h1 { font-size:18px; margin:0 0 4px; color:#fff; display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  .brand { color:#7ee787; font-weight:800; letter-spacing:.3px; }
+  .ver { margin-left:auto; background:#161b22; border:1px solid #30363d; border-radius:6px; padding:2px 8px; color:#8b949e; font-size:12px; font-weight:600; }
   h2 { font-size:14px; margin:28px 0 10px; color:#58a6ff; text-transform:uppercase; letter-spacing:.5px; }
   .sub { color:#8b949e; margin:0 0 16px; }
   table { width:100%; border-collapse:collapse; margin-bottom:8px; }
@@ -141,7 +143,7 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
 </head>
 <body>
 <div class="card">
-  <h1>XenForo &rarr; Flarum Migrator <span class="pill">v<?= $e(XFFM_VERSION) ?></span></h1>
+  <h1><span class="brand">Tallyst</span> XenForo &rarr; Flarum Exporter <span class="ver">v<?= $e(XFFM_VERSION) ?></span></h1>
   <p class="sub">Phase 1 &mdash; environment check and schema validation &middot; <strong>READ-ONLY</strong> against the XenForo database</p>
 
   <div class="banner <?= $allOk ? 'ok' : 'err' ?>">
