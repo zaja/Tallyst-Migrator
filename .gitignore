@@ -1,0 +1,20 @@
+# State, data and media never belong in the repo
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+*.jsonl
+
+# Export/import working data (outside-the-webroot dirs, if ever placed here)
+exporter_data/
+flarum_import/
+incoming/
+blob/
+
+# Build / deps
+vendor/
+node_modules/
+
+# Editor / OS
+.DS_Store
+*.swp
