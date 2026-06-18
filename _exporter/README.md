@@ -1,5 +1,7 @@
 # XenForo &rarr; Flarum Migrator
 
+![Tallyst Exporter](tallyst-exporter.png)
+
 A two-phase migrator (Export &rarr; Import) for moving a XenForo 2.x forum to Flarum.
 **Phase 1 (this code): a rock-solid, READ-ONLY exporter** that packages XenForo data +
 **all media files (attachments + avatars)** into a **self-contained
