@@ -23,7 +23,7 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>XF &rarr; Flarum &middot; Export console</title>
+<title>Tallyst &middot; XF &rarr; Flarum Export console</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -67,6 +67,7 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
   }
   .logo svg{width:24px;height:24px;stroke:#04130a}
   .brand h1{font-size:18px;font-weight:700;margin:0;letter-spacing:-.2px;color:#fff;display:flex;align-items:center;gap:9px}
+  .brand .name{color:#3ad07a;font-weight:800}
   .brand .flow{color:var(--muted-2);font-weight:500}
   .brand .sub{margin:2px 0 0;color:var(--muted);font-size:12.5px;display:flex;align-items:center;gap:8px}
   .spacer{flex:1}
@@ -202,7 +203,7 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
   <div class="topbar">
     <div class="logo"><svg viewBox="0 0 24 24"><use href="#ic-leaf"/></svg></div>
     <div class="brand">
-      <h1>XenForo <span class="flow">&rarr;</span> Flarum <span class="flow">&middot;</span> Export</h1>
+      <h1><span class="name">Tallyst</span> XenForo <span class="flow">&rarr;</span> Flarum <span class="flow">&middot;</span> Export</h1>
       <p class="sub"><span class="statuspill"><span id="status-dot"></span><span id="status-text">Ready</span></span></p>
     </div>
     <div class="spacer"></div>
