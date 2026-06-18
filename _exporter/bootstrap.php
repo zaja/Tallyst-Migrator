@@ -17,7 +17,7 @@ if (defined('XFFM_BOOTSTRAPPED')) {
 define('XFFM_BOOTSTRAPPED', true);
 
 // --- Migrator version -------------------------------------------------------
-define('XFFM_VERSION', '0.1.3');
+define('XFFM_VERSION', '1.0.2');
 define('XFFM_FORMAT_VERSION', 1); // version of the JSONL/blob format
 
 // --- Paths ------------------------------------------------------------------

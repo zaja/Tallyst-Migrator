@@ -21,7 +21,7 @@ if (defined('XFIM_BOOTSTRAPPED')) {
 define('XFIM_BOOTSTRAPPED', true);
 
 // --- Version --------------------------------------------------------------
-define('XFIM_VERSION', '0.1.0');
+define('XFIM_VERSION', '1.0.2');
 define('XFIM_FORMAT_VERSION', 1); // must match the exporter format_version
 
 // --- Paths ----------------------------------------------------------------
