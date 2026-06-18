@@ -40,6 +40,8 @@ if (!XFIM_IS_CLI) {
     exit(1);
 }
 
+brandBanner();
+
 $cmd = $argv[1] ?? 'status';
 
 $state = new State();
@@ -155,6 +157,44 @@ switch ($cmd) {
 exit(0);
 
 // --------------------------------------------------------------------------
+
+/**
+ * Brand banner shown once at CLI startup. Big colored "Tallyst" in a terminal;
+ * a clean one-liner when output is redirected (nohup/logs). Honors NO_COLOR.
+ */
+function brandBanner(): void
+{
+    $tty = defined('STDOUT') && (
+        function_exists('stream_isatty') ? @stream_isatty(STDOUT)
+        : (function_exists('posix_isatty') ? @posix_isatty(STDOUT) : false)
+    );
+    $sub = 'XenForo → Flarum Importer  ·  v' . XFIM_VERSION;
+
+    if (!$tty) {
+        fwrite(STDOUT, "Tallyst Importer — $sub\n\n");
+        return;
+    }
+
+    $color = getenv('NO_COLOR') === false;
+    $art = <<<'ART'
+ _____     _ _           _
+|_   _|_ _| | |_   _ ___| |_
+  | |/ _` | | | | | / __| __|
+  | | (_| | | | |_| \__ \ |_
+  |_|\__,_|_|_|\__, |___/\__|
+               |___/
+ART;
+
+    $g = $color ? "\033[1;32m" : '';   // bold green
+    $d = $color ? "\033[2m"   : '';    // dim
+    $r = $color ? "\033[0m"   : '';
+
+    fwrite(STDOUT, "\n");
+    foreach (explode("\n", $art) as $line) {
+        fwrite(STDOUT, $g . $line . $r . "\n");
+    }
+    fwrite(STDOUT, $d . "  $sub" . $r . "\n\n");
+}
 
 function banner(string $phase): void
 {
