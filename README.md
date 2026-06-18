@@ -13,6 +13,14 @@ importer never connects to XenForo.
    READ-ONLY                     verified, portable, resumable                WRITE (raw batched)
 ```
 
+## Screenshots
+
+<em>Click an image to view full size.</em>
+
+| Exporter — web console | Importer — CLI |
+|:---:|:---:|
+| <a href="_exporter/tallyst-exporter.png"><img src="_exporter/tallyst-exporter.png" width="400" alt="Tallyst Exporter web console"></a> | <a href="_importer/tallyst-importer.png"><img src="_importer/tallyst-importer.png" width="400" alt="Tallyst Importer CLI"></a> |
+
 ## Components
 
 | Folder | Phase | What it does |
