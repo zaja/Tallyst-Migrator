@@ -136,6 +136,6 @@ Forums nested three or more levels deep become two levels.
 
 ## For developers
 
-- Technical notes: [exporter](_exporter/README.md), [importer](_importer/README.md),
-  [redirect extension](_redirect/README.md)
-- [Local development environment](dev/README.md)
+- Technical notes: [exporter](https://github.com/zaja/Tallyst-Migrator/blob/main/_exporter/README.md), [importer](https://github.com/zaja/Tallyst-Migrator/blob/main/_importer/README.md),
+  [redirect extension](https://github.com/zaja/Tallyst-Migrator/blob/main/_redirect/README.md)
+- [Local development environment](https://github.com/zaja/Tallyst-Migrator/blob/main/dev/README.md)

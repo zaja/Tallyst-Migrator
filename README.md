@@ -5,7 +5,8 @@ likes and more. Your XenForo forum is only read, never changed, so you can safel
 
 **You need:** XenForo 2 on PHP 8, and a working Flarum 2 with terminal (SSH) access and Composer.
 
-**To begin:** click **Code → Download ZIP** at the top of this page and unzip it.
+**To begin:** [download the migrator](https://github.com/zaja/Tallyst-Migrator/releases/latest/download/Tallyst-Migrator.zip)
+and unzip it. Inside are two folders, `_exporter` and `_importer`, and this guide.
 
 | 1. Prepare | 2. Export | 3. Import | 4. Old links | 5. Check | 6. Clean up |
 |:---:|:---:|:---:|:---:|:---:|:---:|
