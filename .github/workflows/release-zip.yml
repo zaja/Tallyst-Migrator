@@ -1,0 +1,37 @@
+# Attaches Tallyst-Migrator.zip to every published release. The guide links to that name.
+# What goes in is decided by export-ignore in .gitattributes.
+name: Release ZIP
+
+on:
+  release:
+    types: [published]
+  # By hand: build from the chosen branch and replace the ZIP of an existing release
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to attach the ZIP to, e.g. v1.1.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          git archive --format=zip --prefix=Tallyst-Migrator/ -o Tallyst-Migrator.zip HEAD
+          unzip -l Tallyst-Migrator.zip
+          for f in README.md LICENSE _exporter/console.php _importer/run.php; do
+            unzip -l Tallyst-Migrator.zip "Tallyst-Migrator/$f" > /dev/null || { echo "::error::$f is missing"; exit 1; }
+          done
+          if unzip -l Tallyst-Migrator.zip | grep -qE 'Tallyst-Migrator/(dev|_redirect|\.github)/'; then
+            echo "::error::developer files in the ZIP"; exit 1
+          fi
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" Tallyst-Migrator.zip --clobber

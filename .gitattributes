@@ -1,6 +1,7 @@
 # Left out of the download: only what is needed for a migration goes in.
 /.gitattributes                  export-ignore
 /.gitignore                      export-ignore
+/.github                         export-ignore
 /dev                             export-ignore
 /_redirect                       export-ignore
 /_exporter/tests                 export-ignore
