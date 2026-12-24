@@ -8,20 +8,19 @@
  *            &action=start             -> reset current/build + status (fresh run; KEEPS sets)
  *            &action=reset             -> full reset: + deletes ALL built sets (blobs)
  *
- * CLI:
- *   php run.php            -> loop slices to the end (resume an existing run)
- *   php run.php start      -> fresh run (reset then export; keeps sets)
- *   php run.php reset      -> full reset (current/build + delete all sets), no export
- *   php run.php status     -> print state
+ * CLI (see HELP below): php run.php exports and creates the package.
  */
 
 declare(strict_types=1);
 
 require __DIR__ . '/bootstrap.php';
 
+use XFFM\Blob\Builder;
+use XFFM\Cli;
 use XFFM\Config;
 use XFFM\Database;
 use XFFM\Export\Manager;
+use XFFM\Progress;
 use XFFM\Security;
 use XFFM\State;
 
@@ -36,49 +35,71 @@ $manager = new Manager($db, $state, $config);
 // CLI
 // --------------------------------------------------------------------------
 if (XFFM_IS_CLI) {
-    $action = $argv[1] ?? 'continue';
+    $command = Cli::command($argv, ['', 'start', 'status', 'reset'], <<<'HELP'
+Exports the forum and creates the package for Flarum. The forum is not changed.
 
-    if ($action === 'status') {
+  php _exporter/run.php               Export and create the package. If it was
+                                      interrupted, continue where it stopped
+  php _exporter/run.php start         Export everything again; finished packages are kept
+  php _exporter/run.php status        Show progress
+  php _exporter/run.php reset --yes   Delete everything the exporter created,
+                                      including finished packages
+
+HELP);
+
+    if ($command === 'status') {
         printStatus($manager->status());
-        exit(0);
-    }
-
-    if ($action === 'reset') {
-        echo "Full reset: current/build + deleting all sets...\n";
-        $manager->reset();
-        $n = $manager->purgeSets();
-        echo "Built sets deleted: {$n}\n";
-        exit(0);
-    }
-
-    if ($action === 'start') {
-        echo "Resetting export...\n";
-        $manager->reset();
-    }
-
-    echo "Starting export (CLI loop)...\n";
-    $iteration = 0;
-    while (true) {
-        $iteration++;
-        $res = $manager->runSlice();
-        if ($res['all_done']) {
-            echo "\nALL DONE.\n";
-            printStatus($res['tasks']);
-            break;
+        $dir = $manager->readyPackage();
+        if ($dir !== null) {
+            echo "Package ready: {$dir}\n";
+        } else {
+            echo ($manager->isFinished() ? 'The package is still missing.' : 'The export is not finished.')
+                . " Continue with: php _exporter/run.php\n";
         }
-        $c = $res['current'];
-        printf(
-            "[slice %d] %-10s %s/%s (exp:%s) %s %.2fs\n",
-            $iteration,
-            $c['task'],
-            number_format((float) $c['processed']),
-            number_format((float) $c['total']),
-            number_format((float) $c['exported']),
-            $c['done'] ? '[done]' : '...',
-            $c['elapsed']
-        );
+        exit(0);
     }
-    echo "Output: " . XFFM_EXPORT_DIR . "/current/\n";
+
+    if ($command === 'reset') {
+        if (($argv[2] ?? '') !== '--yes') {
+            fwrite(STDERR, "This deletes everything the exporter created, INCLUDING finished packages.\n"
+                . "The forum is not touched. To do it, run:\n  php _exporter/run.php reset --yes\n");
+            exit(1);
+        }
+        $manager->reset();
+        echo 'Deleted. Finished packages removed: ' . $manager->purgeSets() . "\n";
+        exit(0);
+    }
+
+    if ($command === 'start') {
+        $manager->reset();
+    }
+
+    $ready = $manager->readyPackage();
+    if ($ready !== null) {
+        Cli::ready($ready);
+        echo "\nTo export again: php _exporter/run.php start\n";
+        exit(0);
+    }
+
+    echo "Step 1 of 2: reading the forum\n";
+    $progress = new Progress();
+    $tasks = $manager->status();
+    foreach ($tasks as $i => $t) {
+        $progress->start($i + 1, count($tasks), $t['task'], $t['processed']);
+        if ($t['status'] === 'done') {
+            $progress->finish(number_format((float) $t['processed']) . ', done earlier');
+            continue;
+        }
+        $draw = static function (int $done, int $total) use ($progress): void {
+            $progress->update($done, $total, number_format((float) $done) . '/' . number_format((float) $total));
+        };
+        $draw($t['processed'], $t['total']);
+        do {
+            $current = $manager->runSlice($draw)['current'];
+        } while ($current !== null && !$current['done']);
+        $progress->finish(number_format((float) ($current['processed'] ?? 0)));
+    }
+    Cli::package($manager, new Builder($db, $state, (int) $config->get('volume_bytes', 2000000000)));
     exit(0);
 }
 

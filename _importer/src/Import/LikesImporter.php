@@ -2,9 +2,9 @@
 /**
  * LikesImporter — reactions.jsonl -> Flarum core likes (post_likes).
  *
- * User decision: reactions are imported into NATIVE Flarum likes, and ONLY positive ones
- * (is_positive=true in reaction_types.jsonl; XF types Like/Volim/Haha). Negative ones
- * (Wow/Tuzno/Ljuti) and anything not on a post (PM messages, profile posts) are
+ * Reactions are imported into NATIVE Flarum likes, and ONLY positive ones
+ * (is_positive=true in reaction_types.jsonl, i.e. a reaction score above 0). Others
+ * and anything not on a post (PM messages, profile posts) are
  * skipped + audit.
  *
  * Mapping:
@@ -49,7 +49,8 @@ final class LikesImporter extends AbstractImporter
         }
 
         if (!$this->db->getSchemaBuilder()->hasTable('post_likes')) {
-            throw new \RuntimeException('Table post_likes does not exist — is the flarum/likes extension enabled?');
+            $this->log('flarum/likes is not enabled — skipping.');
+            return;
         }
 
         $this->userMap = $this->state->getMap('user');
@@ -58,6 +59,10 @@ final class LikesImporter extends AbstractImporter
         }
 
         $this->loadPositiveTypes();
+        if ($this->positive === []) {
+            $this->log('This forum has no reactions with a positive score — skipping.');
+            return;
+        }
         $this->log('Positive reaction types: ' . implode(',', array_keys($this->positive)));
 
         $task = $this->state->getTask($this->name());
@@ -142,9 +147,6 @@ final class LikesImporter extends AbstractImporter
             if (!empty($row['is_positive'])) {
                 $this->positive[(int) $row['reaction_id']] = true;
             }
-        }
-        if ($this->positive === []) {
-            throw new \RuntimeException('No positive reaction type in reaction_types.jsonl.');
         }
     }
 

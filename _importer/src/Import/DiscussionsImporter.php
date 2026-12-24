@@ -25,7 +25,6 @@ use XFIM\Support\Slug;
 final class DiscussionsImporter extends AbstractImporter
 {
     private const BATCH = 1000;
-    private const FALLBACK_TAG_ID = 1; // seed 'General'
 
     public function name(): string
     {
@@ -50,6 +49,7 @@ final class DiscussionsImporter extends AbstractImporter
         foreach ($this->db->table('tags')->get(['id', 'parent_id']) as $t) {
             $tagParent[(int) $t->id] = $t->parent_id !== null ? (int) $t->parent_id : null;
         }
+        $missing = $this->missingColumns('discussions');
 
         $task = $this->state->getTask($this->name());
         $skip = $task !== null ? (int) $task['cursor'] : 0;
@@ -93,7 +93,8 @@ final class DiscussionsImporter extends AbstractImporter
 
             $hiddenAt = null;
             $isApproved = 1;
-            if ($state === 'deleted') {
+            // Without flarum/approval there is no approval queue: hide it instead of publishing it
+            if ($state === 'deleted' || ($state === 'moderated' && isset($missing['is_approved']))) {
                 $hiddenAt = $this->dt((int) ($row['last_post_date'] ?? $row['post_date'] ?? 0)) ?? $createdAt;
             } elseif ($state === 'moderated') {
                 $isApproved = 0;
@@ -101,7 +102,7 @@ final class DiscussionsImporter extends AbstractImporter
 
             $title = trim((string) ($row['title'] ?? '')) ?: '(no title)';
 
-            $discBuffer[] = [
+            $discBuffer[] = array_diff_key([
                 'id' => $threadId,
                 'title' => mb_substr($title, 0, 200),
                 'comment_count' => $commentCount,
@@ -118,11 +119,11 @@ final class DiscussionsImporter extends AbstractImporter
                 'hidden_at' => $hiddenAt,
                 'hidden_user_id' => null,
                 'slug' => mb_substr(Slug::make($title), 0, 255),
-                'is_private' => 0,
+                'is_private' => 1 - $isApproved, // as flarum/approval does
                 'is_approved' => $isApproved,
                 'is_sticky' => !empty($row['is_sticky']) ? 1 : 0,
                 'is_locked' => !empty($row['is_locked']) ? 1 : 0,
-            ];
+            ], $missing);
 
             // Tags: forum tag (= node_id) + primary ancestor.
             $nodeId = (int) ($row['node_id'] ?? 0);
@@ -186,9 +187,15 @@ final class DiscussionsImporter extends AbstractImporter
             return array_values(array_unique($tags));
         }
 
+        // Flarum's default 'General' tag, if this forum still has it
+        $fallback = (int) $this->state->getSetting('fallback_tag_id', '0');
+        if ($fallback === 0 && $this->state->getMappedId('tag', 1) === null) {
+            $fallback = 1;
+        }
+        $exists = array_key_exists($fallback, $tagParent);
         $this->state->addAudit('discussions', 'node_without_tag',
-            'thread in a node without a tag (e.g. Page) -> assigned fallback tag General', 1);
-        return [self::FALLBACK_TAG_ID];
+            'thread in a node without a tag (e.g. Page) -> ' . ($exists ? 'tag General' : 'no tag'), 1);
+        return $exists ? [$fallback] : [];
     }
 
     /**

@@ -1,0 +1,26 @@
+{
+    "name": "tallyst/xf-redirect",
+    "description": "Keeps old XenForo and vBulletin links working after a migration to Flarum. Part of Tallyst Migrator.",
+    "type": "flarum-extension",
+    "keywords": ["flarum", "redirect", "xenforo", "migration", "seo"],
+    "license": "MIT",
+    "require": {
+        "flarum/core": "^2.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Tallyst\\XfRedirect\\": "src/"
+        }
+    },
+    "extra": {
+        "flarum-extension": {
+            "title": "XF → Flarum Redirect",
+            "category": "feature",
+            "icon": {
+                "name": "fas fa-route",
+                "backgroundColor": "#196c2e",
+                "color": "#fff"
+            }
+        }
+    }
+}

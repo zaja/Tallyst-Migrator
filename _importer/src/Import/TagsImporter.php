@@ -8,9 +8,9 @@
  *   - depth 1  -> child of its depth-0 parent
  *   - depth 2  -> child of its depth-0 ANCESTOR (grandparent); i.e. a node from level 3
  *                 is moved to level 2, but under the same top node its parent
- *                 was under. (User's decision.)
+ *                 was under.
  *
- * The ID is preserved: tag.id = node_id (range 95..273, no collision with seed tag id=1).
+ * The ID is preserved: tag.id = node_id.
  * Types: Category/Forum -> tag; Page (and everything else) -> skip + audit.
  * is_restricted/is_hidden is taken from node_access/display_in_list; finer
  * per-group permissions are configured in a later phase.
@@ -24,6 +24,11 @@ use XFIM\Support\Slug;
 
 final class TagsImporter extends AbstractImporter
 {
+    private const XF_GUEST_GROUP = 1;
+    private const ADMINS = 1;
+    private const GUESTS = 2;
+    private const MEMBERS = 3;
+
     /** @var array<int,array<string,mixed>> node_id => node */
     private array $nodes = [];
 
@@ -40,17 +45,18 @@ final class TagsImporter extends AbstractImporter
             return;
         }
 
-        // Load the whole tree into memory (small: 146 nodes).
+        // Load the whole tree into memory (forums are few).
         foreach ($reader->each() as [$line, $row]) {
             $this->nodes[(int) $row['node_id']] = $row;
         }
 
-        // node_id => is_restricted (from node_access).
         $restricted = $this->loadRestricted();
 
         $total = count($this->nodes);
         $this->state->ensureTask($this->name(), $total);
         $this->state->updateTask($this->name(), 'running', 0, 0);
+
+        $this->freeTagIds();
 
         // Existing slugs (seed 'general' etc.) for uniqueness.
         $usedSlugs = [];
@@ -112,7 +118,7 @@ final class TagsImporter extends AbstractImporter
                 'position' => (int) ($node['display_order'] ?? 0),
                 'parent_id' => $parentId,
                 'default_sort' => null,
-                'is_restricted' => !empty($restricted[$nodeId]) ? 1 : 0,
+                'is_restricted' => isset($restricted[$nodeId]) ? 1 : 0,
                 'is_hidden' => (int) (empty($node['display_in_list']) ? 1 : 0),
                 'discussion_count' => 0,
                 'created_at' => date('Y-m-d H:i:s'),
@@ -123,14 +129,47 @@ final class TagsImporter extends AbstractImporter
             $processed++;
         }
 
-        $this->db->transaction(function () use ($rows) {
+        $this->db->transaction(function () use ($rows, $restricted) {
             foreach (array_chunk($rows, 200) as $chunk) {
                 $this->db->table('tags')->insert($chunk);
             }
+            $this->grantAccess($restricted);
         });
 
         $this->state->updateTask($this->name(), 'done', $processed, $total);
         $this->log("Done: $created tags created, $skipped skipped (of $total nodes).");
+    }
+
+    /**
+     * Tags keep the XenForo node id, so a tag that already uses one of those ids
+     * (Flarum's default "General" is id 1) moves to a free id.
+     */
+    private function freeTagIds(): void
+    {
+        $existing = array_map('intval', $this->db->table('tags')->pluck('id')->all());
+        $next = max(array_merge([0], $existing, array_keys($this->nodes)));
+        foreach (array_intersect($existing, array_keys($this->nodes)) as $id) {
+            $new = ++$next;
+            $this->db->transaction(function () use ($id, $new): void {
+                $tag = (array) $this->db->table('tags')->where('id', $id)->first();
+                // The slug is unique: release it before inserting the copy
+                $this->db->table('tags')->where('id', $id)->update(['slug' => $tag['slug'] . '-moving']);
+                $this->db->table('tags')->insert(['id' => $new] + $tag);
+                $this->db->table('tags')->where('parent_id', $id)->update(['parent_id' => $new]);
+                foreach (['discussion_tag', 'tag_user'] as $table) {
+                    $this->db->table($table)->where('tag_id', $id)->update(['tag_id' => $new]);
+                }
+                foreach ($this->db->table('group_permission')->where('permission', 'like', "tag{$id}.%")->get() as $p) {
+                    $this->db->table('group_permission')->where('group_id', $p->group_id)->where('permission', $p->permission)
+                        ->update(['permission' => "tag{$new}." . substr($p->permission, strlen("tag{$id}."))]);
+                }
+                $this->db->table('tags')->where('id', $id)->delete();
+            });
+            if ($id === 1) {
+                $this->state->setSetting('fallback_tag_id', (string) $new);
+            }
+            $this->log("Existing tag $id moved to id $new.");
+        }
     }
 
     /**
@@ -209,7 +248,10 @@ final class TagsImporter extends AbstractImporter
     }
 
     /**
-     * @return array<int,bool> node_id => is_restricted
+     * Forums that not everyone may see: node_id => row of node_access.jsonl.
+     * Forums hidden only from guests count too, otherwise they would become public.
+     *
+     * @return array<int,array<string,mixed>>
      */
     private function loadRestricted(): array
     {
@@ -219,8 +261,68 @@ final class TagsImporter extends AbstractImporter
             return $out;
         }
         foreach ($reader->each() as [$line, $row]) {
-            $out[(int) $row['node_id']] = !empty($row['is_restricted']);
+            $groups = $row['view_allowed_groups'] ?? null;
+            $guestsSee = $groups === null || in_array(self::XF_GUEST_GROUP, array_map('intval', $groups), true);
+            if (!empty($row['is_restricted']) || !$guestsSee) {
+                $out[(int) $row['node_id']] = $row;
+            }
         }
         return $out;
+    }
+
+    /**
+     * Let the groups that saw a restricted forum in XF see its tag, with the same
+     * rights they have in the rest of the Flarum forum. Everything uncertain stays
+     * visible to administrators only.
+     *
+     * @param array<int,array<string,mixed>> $restricted
+     */
+    private function grantAccess(array $restricted): void
+    {
+        $rights = [];
+        foreach ($this->db->table('group_permission')->get() as $p) {
+            if (in_array($p->permission, ['viewForum', 'startDiscussion'], true) || strpos($p->permission, 'discussion.') === 0) {
+                $rights[(int) $p->group_id][] = (string) $p->permission;
+            }
+        }
+        $groupMap = $this->state->getMap('group');
+
+        foreach ($restricted as $nodeId => $row) {
+            if (!isset($this->nodes[$nodeId])) {
+                continue;
+            }
+            $prefix = "tag{$nodeId}.";
+            // Left over from an earlier import
+            $this->db->table('group_permission')->where('permission', 'like', $prefix . '%')->delete();
+
+            $title = (string) ($this->nodes[$nodeId]['title'] ?? $nodeId);
+            if (!empty($row['user_deny'])) {
+                $this->log("Forum \"$title\": some members were blocked individually, which Flarum cannot do. Only admins see it; set its permissions by hand.");
+                $this->state->addAudit('tags', 'restricted_admins_only', 'forum with individually blocked members -> visible to admins only', 1);
+                continue;
+            }
+            $insert = [];
+            foreach ($row['view_allowed_groups'] ?? [] as $xfGroup) {
+                $group = $groupMap[(int) $xfGroup] ?? null;
+                if ($group === null || $group === self::ADMINS) {
+                    continue;
+                }
+                $has = array_merge(['viewForum'], $rights[$group] ?? [], $group === self::GUESTS ? [] : ($rights[self::MEMBERS] ?? []));
+                foreach (array_unique($has) as $permission) {
+                    $insert[] = ['group_id' => $group, 'permission' => $prefix . $permission];
+                }
+            }
+            if ($insert !== []) {
+                $this->db->table('group_permission')->insertOrIgnore($insert);
+            }
+            $groups = count(array_unique(array_column($insert, 'group_id')));
+            $extra = count($row['user_allow'] ?? []);
+            $this->log("Forum \"$title\": restricted, visible to admins and $groups groups"
+                . ($extra > 0 ? "; $extra members with individual access must be added by hand." : '.'));
+            $this->state->addAudit('tags', 'restricted', 'forum not visible to everyone -> restricted tag with the same groups', 1);
+            if ($extra > 0) {
+                $this->state->addAudit('tags', 'individual_access_lost', 'access given to individual members has no equivalent -> add by hand', $extra);
+            }
+        }
     }
 }

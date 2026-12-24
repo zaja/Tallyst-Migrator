@@ -1,16 +1,18 @@
 <?php
 /**
- * Support\RedirectMap — emits flarum_import/redirects.jsonl for the premium redirect
- * extension (XF -> Flarum 301).
+ * Support\RedirectMap — writes flarum_import/redirects.jsonl, used by the
+ * `rewrite-links` command and by the XF -> Flarum Redirect extension (_redirect/).
  *
- * Since the importer preserves IDs (thread id = discussion id, post id = post id,
- * tag.id = node_id, user id ≈ same), most mappings are IDENTITY and are resolved
- * from the live Flarum database. The map carries only what is NOT DERIVABLE:
- *   - meta:    new_base_url (+ posts-per-page for page-N -> post number)
- *   - domain:  own domains (seed: new + www; the admin adds OLD/vB-era domains)
- *   - node:    node_id -> tag_slug (or skipped) — derivable, but useful for
- *              debugging and static export without a DB
- *   - user_x:  reconciliation exceptions (xf_user_id != flarum_user_id)
+ * The importer preserves IDs (thread id = discussion id, post id = post id,
+ * tag.id = node_id), so most links are resolved from the live Flarum database.
+ * The map carries only what cannot be derived from it:
+ *   - meta:       new address + XenForo posts per page
+ *   - domain:     domains of the forum, old and new
+ *   - path:       folder the old forum lived in (e.g. /community)
+ *   - node:       XenForo forums, with their URL name (/forums/name/)
+ *   - user_x:     users whose id changed
+ *   - attachment: new file address of post attachments. Private message
+ *                 attachments are left out on purpose: they must not be reachable.
  */
 
 declare(strict_types=1);
@@ -31,15 +33,25 @@ final class RedirectMap
     }
 
     /**
-     * @param array<int,string> $extraDomains old/additional domains (e.g. when the domain changes)
+     * @param array<int,string> $oldAddresses old forum addresses: "old.com", "https://old.com/community"
      * @return array<string,mixed> statistics
      */
-    public function generate(array $extraDomains = []): array
+    public function generate(array $oldAddresses = []): array
     {
         $db = FlarumApp::db();
         $config = require XFIM_XF_ROOT . '/config.php';
         $baseUrl = rtrim((string) ($config['url'] ?? ''), '/');
         $host = (string) (parse_url($baseUrl, PHP_URL_HOST) ?: '');
+
+        // The export knows the address XenForo ran on (exporter 1.1+).
+        $manifest = XFIM_BLOB_DIR . '/manifest.json';
+        $source = is_file($manifest)
+            ? (array) (json_decode((string) file_get_contents($manifest), true)['source'] ?? [])
+            : [];
+        $boardUrl = (string) ($source['board_url'] ?? '');
+        if ($boardUrl !== '') {
+            array_unshift($oldAddresses, $boardUrl);
+        }
 
         $outPath = XFIM_HOME . '/redirects.jsonl';
         $fp = fopen($outPath, 'wb');
@@ -54,8 +66,7 @@ final class RedirectMap
         $write([
             'type' => 'meta',
             'new_base_url' => $baseUrl,
-            'xf_per_page' => 20,       // XF default; change if the forum used something else
-            'flarum_per_page' => 20,   // Flarum default (frontend constant)
+            'xf_per_page' => (int) ($source['messages_per_page'] ?? 20) ?: 20,
         ]);
 
         // --- domains (seed: new + www toggle + additional/old) ---
@@ -71,11 +82,24 @@ final class RedirectMap
         if ($host !== '') {
             $addHost($host);
         }
-        foreach ($extraDomains as $d) {
-            $addHost($d);
+        $paths = [];
+        foreach ($oldAddresses as $address) {
+            $parts = parse_url(preg_match('#^https?://#i', $address) ? $address : 'http://' . $address);
+            if (empty($parts['host'])) {
+                throw new \RuntimeException('Not a valid forum address: ' . $address);
+            }
+            $addHost($parts['host']);
+            $path = rtrim($parts['path'] ?? '', '/');
+            if ($path !== '') {
+                $paths[$path] = true;
+            }
         }
         foreach (array_keys($domains) as $h) {
             $write(['type' => 'domain', 'host' => $h]);
+        }
+
+        foreach (array_keys($paths) as $path) {
+            $write(['type' => 'path', 'path' => $path]);
         }
 
         // --- node -> tag (tag.id = node_id; skipped node = no tag) ---
@@ -95,7 +119,7 @@ final class RedirectMap
                 }
                 $nodes++;
                 if (isset($tagSlug[$nid])) {
-                    $write(['type' => 'node', 'node_id' => $nid, 'tag_id' => $nid, 'tag_slug' => $tagSlug[$nid]]);
+                    $write(['type' => 'node', 'node_id' => $nid, 'tag_id' => $nid, 'tag_slug' => $tagSlug[$nid], 'node_name' => $row['node_name'] ?? null]);
                     $nodeTags++;
                 } else {
                     $write(['type' => 'node', 'node_id' => $nid, 'skipped' => true]);
@@ -113,12 +137,35 @@ final class RedirectMap
             }
         }
 
+        // --- post attachments -> new file ---
+        $attachments = 0;
+        $attachMap = $this->state->getAttachMap();
+        $reader = new BlobReader('attachments.jsonl');
+        if ($attachMap !== [] && $reader->exists()) {
+            foreach ($reader->each() as [, $row]) {
+                $file = $attachMap[(int) ($row['attachment_id'] ?? 0)] ?? null;
+                if ($file === null || ($row['content_type'] ?? '') !== 'post' || !str_starts_with($file['url'], $baseUrl . '/')) {
+                    continue;
+                }
+                $write([
+                    'type' => 'attachment',
+                    'id' => (int) $row['attachment_id'],
+                    'path' => substr($file['url'], strlen($baseUrl)),
+                    'post_id' => (int) ($row['content_id'] ?? 0),
+                ]);
+                $attachments++;
+            }
+        }
+
         fclose($fp);
 
         return [
             'file' => $outPath,
             'base_url' => $baseUrl,
-            'domains' => count($domains),
+            'domains' => array_keys($domains),
+            'paths' => array_keys($paths),
+            'board_url' => $boardUrl,
+            'attachments' => $attachments,
             'nodes' => $nodes,
             'node_tags' => $nodeTags,
             'node_skipped' => $nodeSkipped,

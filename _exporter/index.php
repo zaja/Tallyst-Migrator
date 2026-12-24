@@ -3,7 +3,7 @@
  * XenForo -> Flarum Migrator — entry point / dashboard.
  *
  * Phase 1: shows the environment check and the XenForo schema validation.
- * READ-ONLY against the XF database. Web access protected by a token.
+ * READ-ONLY against the XF database. Web access needs a login (login.php).
  */
 
 declare(strict_types=1);
@@ -18,7 +18,7 @@ use XFFM\Security;
 use XFFM\State;
 
 $security = new Security();
-$security->enforce();
+$security->enforcePage();
 
 // Gather the reports
 $env = (new Environment())->check();
@@ -119,7 +119,7 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-         background:#0d1117; color:#c9d1d9; padding:24px; }
+         background:#0d1117; color:#c9d1d9; padding:32px 24px; }
   h1 { font-size:18px; margin:0 0 4px; color:#fff; display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
   .brand { color:#7ee787; font-weight:800; letter-spacing:.3px; }
   .ver { margin-left:auto; background:#161b22; border:1px solid #30363d; border-radius:6px; padding:2px 8px; color:#8b949e; font-size:12px; font-weight:600; }
@@ -138,7 +138,7 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
   .warn { color:#d29922; }
   .err { color:#ffa198; }
   .pill { background:#161b22; border:1px solid #30363d; border-radius:6px; padding:2px 8px; margin-right:6px; color:#8b949e; }
-  .card { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:18px 22px; max-width:1000px; }
+  .card { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:18px 22px; max-width:1000px; margin:0 auto; }
 </style>
 </head>
 <body>
@@ -149,6 +149,8 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
   <div class="banner <?= $allOk ? 'ok' : 'err' ?>">
     <?= $allOk ? 'System ready for the next phase.' : 'There are problems that must be resolved before continuing.' ?>
   </div>
+
+  <p><a href="console.php" style="color:#7ee787;font-weight:700">Open the export console &rarr;</a></p>
 
   <p>
     <span class="pill">prefix: <?= $e($prefix ?? '?') ?></span>

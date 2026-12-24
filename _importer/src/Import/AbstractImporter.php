@@ -19,6 +19,21 @@ use XFIM\Support\Progress;
 
 abstract class AbstractImporter
 {
+    /** Columns added by optional Flarum extensions: table => column => extension. */
+    private const OPTIONAL_COLUMNS = [
+        'users' => [
+            'nickname' => 'flarum/nicknames',
+            'suspended_until' => 'flarum/suspend',
+            'suspend_reason' => 'flarum/suspend',
+        ],
+        'discussions' => [
+            'is_approved' => 'flarum/approval',
+            'is_sticky' => 'flarum/sticky',
+            'is_locked' => 'flarum/lock',
+        ],
+        'posts' => ['is_approved' => 'flarum/approval'],
+    ];
+
     protected ConnectionInterface $db;
     protected State $state;
     protected Progress $progress;
@@ -64,6 +79,26 @@ abstract class AbstractImporter
         // Through Progress: if the bar is active (TTY), print above the bar then redraw;
         // otherwise a plain line.
         $this->progress->logLine('[' . date('H:i:s') . '] [' . $this->name() . '] ' . $msg);
+    }
+
+    /**
+     * Optional columns this Flarum does not have, as keys. Remove them from a row
+     * with array_diff_key() before writing it.
+     *
+     * @return array<string,string> column => extension that adds it
+     */
+    protected function missingColumns(string $table): array
+    {
+        $schema = $this->db->getSchemaBuilder();
+        $missing = array_filter(
+            self::OPTIONAL_COLUMNS[$table] ?? [],
+            static fn (string $column): bool => !$schema->hasColumn($table, $column),
+            ARRAY_FILTER_USE_KEY
+        );
+        foreach (array_unique($missing) as $extension) {
+            $this->log("NOTE: $extension is not enabled, so its data is not imported.");
+        }
+        return $missing;
     }
 
     /** Unix timestamp -> 'Y-m-d H:i:s' or null for 0/negative. */

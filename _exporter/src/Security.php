@@ -17,6 +17,9 @@ namespace XFFM;
 
 final class Security
 {
+    private const COOKIE = 'xffm_auth';
+    private const IDLE_SECONDS = 3600;
+
     private string $tokenFile;
 
     public function __construct(?string $tokenFile = null)
@@ -55,7 +58,99 @@ final class Security
             ?? ($_SERVER['HTTP_X_XFFM_TOKEN'] ?? '');
         $provided = is_string($provided) ? $provided : '';
 
-        return $provided !== '' && hash_equals($expected, $provided);
+        return ($provided !== '' && hash_equals($expected, $provided)) || $this->hasCookie();
+    }
+
+    public function tokenFile(): string
+    {
+        return $this->tokenFile;
+    }
+
+    /**
+     * Remember this browser. $via: 'xenforo' or 'token'.
+     *
+     * The cookie is "via.verified.seen.signature". `verified` is when the login was
+     * checked, `seen` the last request; it expires after an hour without requests.
+     * The signature uses the token, so a new token ends all logins.
+     */
+    public function logIn(string $via): void
+    {
+        $this->sendCookie($via, time());
+    }
+
+    public function logOut(): void
+    {
+        if (isset($_COOKIE[self::COOKIE])) {
+            setcookie(self::COOKIE, '', ['expires' => 1] + $this->cookieOptions());
+        }
+    }
+
+    /** @return array{via:string,verified:int,seen:int}|null */
+    public function currentLogin(): ?array
+    {
+        $parts = explode('.', is_string($_COOKIE[self::COOKIE] ?? null) ? $_COOKIE[self::COOKIE] : '');
+        if (count($parts) !== 4 || !hash_equals($this->sign("$parts[0].$parts[1].$parts[2]"), $parts[3])) {
+            return null;
+        }
+        $login = ['via' => $parts[0], 'verified' => (int) $parts[1], 'seen' => (int) $parts[2]];
+        return time() - $login['seen'] < self::IDLE_SECONDS ? $login : null;
+    }
+
+    private function hasCookie(): bool
+    {
+        $login = $this->currentLogin();
+        if ($login !== null && time() - $login['seen'] >= 60) {
+            $this->sendCookie($login['via'], $login['verified']); // still in use
+        }
+        return $login !== null;
+    }
+
+    private function sendCookie(string $via, int $verified): void
+    {
+        $value = "$via.$verified." . time();
+        setcookie(self::COOKIE, $value . '.' . $this->sign($value), $this->cookieOptions());
+    }
+
+    /** @return array<string,mixed> */
+    private function cookieOptions(): array
+    {
+        return [
+            'path' => rtrim(str_replace('\\', '/', dirname((string) $_SERVER['SCRIPT_NAME'])), '/') . '/',
+            'secure' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+                || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https',
+            'httponly' => true,
+            // Strict: other sites must not be able to trigger actions such as reset
+            'samesite' => 'Strict',
+        ];
+    }
+
+    private function sign(string $value): string
+    {
+        return hash_hmac('sha256', $value, $this->token());
+    }
+
+    /**
+     * For pages opened in the browser. Someone who came in through XenForo is sent
+     * past login.php every time, so logging out of XenForo also closes the exporter.
+     */
+    public function enforcePage(): void
+    {
+        if (XFFM_IS_CLI) {
+            return;
+        }
+        header('Cache-Control: no-store');
+        $login = $this->currentLogin();
+        $fresh = $login !== null && ($login['via'] === 'token' || time() - $login['verified'] <= 10);
+        if (!$fresh && !($this->check() && isset($_GET['token']))) {
+            header('Location: login.php?to=' . basename((string) $_SERVER['SCRIPT_NAME']), true, 302);
+            exit;
+        }
+        if (isset($_GET['token'])) {
+            // Keep the token out of the address bar, history and server logs
+            $this->logIn('token');
+            header('Location: ' . basename((string) $_SERVER['SCRIPT_NAME']), true, 302);
+            exit;
+        }
     }
 
     /**
@@ -69,9 +164,7 @@ final class Security
         http_response_code(403);
         header('Content-Type: text/plain; charset=utf-8');
         echo "403 — Access denied.\n\n";
-        echo "The migrator requires an access token.\n";
-        echo "The token is located in: " . $this->tokenFile . "\n";
-        echo "Add it as ?token=... in the URL.\n";
+        echo "Open login.php in this folder to log in.\n";
         exit;
     }
 }

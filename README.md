@@ -1,85 +1,124 @@
-# Tallyst Migrator — XenForo → Flarum
+# Tallyst Migrator: XenForo → Flarum
 
-A two-phase toolkit for moving a **XenForo 2.x** forum to **Flarum 2.x**, including
-**all content and media** (attachments, avatars), private messages, reactions,
-signatures and static pages — with IDs preserved so old links can be redirected.
+Moves a **XenForo 2** forum to **Flarum 2**: members, threads, posts, images, private messages,
+likes and more. Your XenForo forum is only read, never changed, so you can safely try it out.
 
-The two phases are decoupled by a **self-contained export set** (split-volume
-`tar` + manifest, streamed JSONL). The exporter never connects to Flarum; the
-importer never connects to XenForo.
+**You need:** XenForo 2 on PHP 8, and a working Flarum 2 with terminal (SSH) access and Composer.
 
-```
- XenForo DB ──[ _exporter ]──▶  export set (vol_*.tar + manifest, JSONL)  ──[ _importer ]──▶ Flarum DB
-   READ-ONLY                     verified, portable, resumable                WRITE (raw batched)
-```
+**To begin:** click **Code → Download ZIP** at the top of this page and unzip it.
 
-## Screenshots
+| 1. Prepare | 2. Export | 3. Import | 4. Old links | 5. Check | 6. Clean up |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| [Flarum](#1-prepare-flarum) | [XenForo](#2-export-from-xenforo) | [Flarum](#3-import-into-flarum) | [Flarum](#4-keep-old-links-working) | [Flarum](#5-check-the-forum) | [both](#6-clean-up) |
 
-<em>Click an image to view full size.</em>
+---
 
-| Exporter — web console | Importer — CLI |
-|:---:|:---:|
-| <a href="_exporter/tallyst-exporter.png"><img src="_exporter/tallyst-exporter.png" width="400" alt="Tallyst Exporter web console"></a> | <a href="_importer/tallyst-importer.png"><img src="_importer/tallyst-importer.png" width="400" alt="Tallyst Importer CLI"></a> |
+## 1. Prepare Flarum
 
-## Components
-
-| Folder | Phase | What it does |
-|--------|-------|--------------|
-| [`_exporter/`](_exporter/) | 1 — Export | **READ-ONLY** over XenForo. Packages data + media into a verified, split-volume export set outside the web root. Web console + token-guarded. |
-| [`_importer/`](_importer/) | 2 — Import | Boots Flarum via `site.php` to borrow its DB/formatter/settings, then writes the export set with **raw batched inserts** (bypassing model events), **ID preservation + reconciliation**, and **resume**. |
-
-Each folder has its own technical `README.md` and an admin-friendly manual
-(`MANUAL_EXPORTER.md` / `MANUAL_IMPORTER.md`).
-
-## Principles
-
-- **Lossless export, opinionated import** — the export captures everything
-  faithfully; lossy decisions (tag flattening, reactions→likes, …) happen on import.
-- **ID preservation** — Flarum id = XenForo id wherever possible, so old URLs map
-  cleanly (see the companion redirect extension below).
-- **Resilient** — chunked processing with a time budget + SQLite state for resume
-  on both sides; media travels in the export set, verified by sha256.
-- **Conditional phases** — attachments / messages / likes / tags / signatures /
-  pages are imported only if the matching Flarum extension is installed.
-
-## Quick start
+In the Flarum folder, run:
 
 ```bash
-# Phase 1 — on the XenForo server (or with read access to its DB):
-#   open _exporter/ in the browser, run the export, download the export set.
-#   (admin steps: _exporter/MANUAL_EXPORTER.md)
-
-# Phase 2 — on the Flarum server:
-php _importer/run.php status        # creates flarum_import/ and prints the paths
-#   upload the export set to flarum_import/incoming/
-php _importer/run.php all           # verify sha256 → unpack → import everything
-#   (admin steps: _importer/MANUAL_IMPORTER.md)
+composer require fof/upload fof/pages "fof/signature:^2.0@beta"
 ```
 
-## Requirements
+Then open the Flarum admin and turn on these extensions:
 
-- **Exporter:** PHP 8.x with PDO/MySQL, read access to the XenForo database, a
-  writable `exporter_data/` outside the web root.
-- **Importer:** a working **Flarum 2.x** install (PHP 8.x), run from its root so
-  `site.php` is reachable. Install the optional extensions you want imported
-  (`fof/upload`, `flarum/messages`, `flarum/likes`, `flarum/tags`, `fof/signature`,
-  `fof/pages`) **before** importing.
+| Turn on | To bring over |
+|---|---|
+| **Tags** (required) | Forums and categories |
+| FoF Upload | Images and other attachments |
+| Messages | Private messages |
+| Likes | Likes |
+| Nicknames | Usernames with spaces or special characters |
+| Suspend | Bans |
+| Sticky, Lock, Approval | Pinned, locked and unapproved threads |
+| FoF Signature | Signatures |
+| FoF Pages | Static pages |
 
-## Keeping old links alive (SEO)
+Whatever you leave off is not imported.
 
-The importer can emit a redirect map (`redirect-map`) and rewrite internal links
-in content (`rewrite-links`). For live 301/410 redirects of inbound XenForo &
-vBulletin URLs there is a companion premium Flarum extension,
-**[tallyst/xf-redirect](https://packagist.org/packages/tallyst/xf-redirect)**,
-which consumes that map.
+---
 
-## Status
+## 2. Export from XenForo
 
-Built and run end-to-end on a production migration. See each component's README
-for the full phase list and the audit of lossy transformations.
+1. Copy the `_exporter` folder to your XenForo server, next to the forum's `index.php`.
+2. Log in to the XenForo **admin panel**: `https://your-forum.com/admin.php`
+   (being logged in to the forum is not enough).
+3. In the same browser, open `https://your-forum.com/_exporter/console.php`
+4. Click **Start export** and keep the page open.
+5. When it says **Your package is ready to download**, click **Download all files**.
+   If the browser asks, allow it to download several files.
 
-## License
+<img src="_exporter/tallyst-exporter.png" width="700" alt="The exporter when the package is ready">
 
-[MIT](LICENSE) © 2026 Tallyst — the migrator is free to use, modify and redistribute.
-The companion redirect extension is a separate commercial, source-available
-product (gated at runtime by a domain license).
+> ⚠️ The files contain email addresses, password hashes and private messages. Keep them safe.
+
+---
+
+## 3. Import into Flarum
+
+If your Flarum forum already has content, back up its database first.
+
+1. Copy the `_importer` folder into the Flarum folder, next to `site.php`.
+2. In the Flarum folder, run:
+
+   ```bash
+   php _importer/run.php status
+   ```
+
+   This creates a folder named `flarum_import` and shows where it is.
+3. Upload **all** the downloaded files to `flarum_import/incoming/`
+4. Start the import:
+
+   ```bash
+   php _importer/run.php all
+   ```
+
+A large forum can take an hour or more. If it stops, run the same command again and it continues.
+
+---
+
+## 4. Keep old links working
+
+Do this **before you open the forum to members**. In the Flarum folder, run:
+
+```bash
+composer require "tallyst/xf-redirect:^1.0"
+php flarum extension:enable tallyst-xf-redirect
+php _importer/run.php links
+```
+
+Links from Google and other sites now open the right page, and links inside posts lead to the new forum.
+
+**Is the forum moving to a new domain?** Read [this](ADVANCED.md#moving-to-a-new-domain) too.
+
+---
+
+## 5. Check the forum
+
+- [ ] Posts, images and avatars are shown
+- [ ] You can log in with your XenForo password
+- [ ] Private forums are **not** visible when you are logged out
+- [ ] An old address opens the right page, for example `/threads/some-title.123/`
+
+Members with very old accounts have to use *Forgot password* once.
+
+---
+
+## 6. Clean up
+
+When everything looks right, delete:
+
+- on the Flarum server: `_importer` and `flarum_import`
+- on the XenForo server: `_exporter` and `exporter_data` (one level above the forum folder)
+
+Leave the redirect extension turned on. Old links depend on it.
+
+---
+
+## Something not working?
+
+See [Problems and solutions](ADVANCED.md#problems-and-solutions). The [advanced page](ADVANCED.md) also
+covers exporting from the terminal, starting over and what is not imported.
+
+[MIT license](LICENSE): free to use, change and share.

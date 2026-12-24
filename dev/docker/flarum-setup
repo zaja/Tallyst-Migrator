@@ -1,0 +1,60 @@
+#!/bin/bash
+# Installs Flarum plus every extension the importer supports, then snapshots
+# the clean database for flarum-reset. Safe to re-run after a failure.
+set -euo pipefail
+cd /var/www/flarum
+
+if [ ! -f composer.json ]; then
+    echo "[setup] Downloading Flarum..."
+    rm -rf /tmp/flarum
+    composer create-project flarum/flarum:^2.1 /tmp/flarum --no-install --no-interaction
+    cp -a /tmp/flarum/. .
+    rm -rf /tmp/flarum
+fi
+
+echo "[setup] Installing packages..."
+# The redirect extension runs live from _redirect/ in the repository
+composer config repositories.xf-redirect path /var/www/packages/xf-redirect
+# fof/signature has only a beta for Flarum 2.x
+composer require --no-interaction --no-progress --with-all-dependencies \
+    fof/upload:^2.0 fof/pages:^2.0 "fof/signature:^2.0@beta" \
+    "tallyst/xf-redirect:@dev"
+
+if [ ! -f config.php ]; then
+    cat > /tmp/install.json <<JSON
+{
+  "debug": true,
+  "baseUrl": "http://localhost:8080",
+  "databaseConfiguration": {
+    "driver": "mariadb", "host": "$DB_HOST", "port": 3306,
+    "database": "$DB_NAME", "username": "$DB_USER", "password": "$DB_PASS"
+  },
+  "adminUser": { "username": "admin", "password": "adminadmin", "email": "admin@example.com" },
+  "settings": {
+    "forum_title": "Tallyst Dev",
+    "mail_driver": "smtp", "mail_host": "mailpit", "mail_port": "1025",
+    "mail_from": "dev@example.com", "mail_encryption": ""
+  }
+}
+JSON
+    php flarum install --file=/tmp/install.json
+    rm /tmp/install.json
+fi
+
+for ext in flarum-nicknames flarum-tags flarum-likes flarum-messages fof-upload fof-pages fof-signature tallyst-xf-redirect; do
+    # Fails when already enabled (some are on by default); verified below
+    php flarum extension:enable "$ext" || true
+done
+enabled=$(MYSQL_PWD="$DB_PASS" mariadb --skip-ssl -h "$DB_HOST" -u "$DB_USER" -N \
+    -e "SELECT value FROM settings WHERE \`key\`='extensions_enabled'" "$DB_NAME")
+for ext in flarum-nicknames flarum-tags flarum-likes flarum-messages fof-upload fof-pages fof-signature tallyst-xf-redirect; do
+    [[ "$enabled" == *"\"$ext\""* ]] || { echo "[setup] Extension not enabled: $ext" >&2; exit 1; }
+done
+php flarum migrate
+php flarum assets:publish
+php flarum cache:clear
+
+echo "[setup] Saving clean database snapshot..."
+MYSQL_PWD="$DB_PASS" mariadb-dump --skip-ssl -h "$DB_HOST" -u "$DB_USER" --add-drop-table "$DB_NAME" > storage/dev-clean.sql
+touch .dev-ready
+echo "[setup] Done: http://localhost:8080 (admin / adminadmin)"

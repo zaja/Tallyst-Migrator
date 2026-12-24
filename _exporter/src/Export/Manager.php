@@ -68,6 +68,37 @@ final class Manager
         return $this->exporters;
     }
 
+    /** Every phase of the export is done. */
+    public function isFinished(): bool
+    {
+        foreach ($this->exporters() as $exp) {
+            if ($this->state->task($exp->taskName())['status'] !== 'done') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Folder of the finished package made from the current export, or null.
+     * Packages from earlier exports do not count. console.php decides the same way.
+     */
+    public function readyPackage(): ?string
+    {
+        if (!$this->isFinished() || is_file(XFFM_EXPORT_DIR . '/build/plan.json')) {
+            return null;
+        }
+        $finished = max(array_column($this->status(), 'updated_at'));
+        $newest = null;
+        foreach (glob(XFFM_EXPORT_DIR . '/xf_export_*', GLOB_ONLYDIR) ?: [] as $dir) {
+            if (is_file($dir . '/export_manifest.json') && filemtime($dir) >= $finished
+                && ($newest === null || filemtime($dir) > filemtime($newest))) {
+                $newest = $dir;
+            }
+        }
+        return $newest;
+    }
+
     /**
      * Reset the entire export (deletes outputs and state of all phases).
      */
@@ -149,13 +180,13 @@ final class Manager
      *
      * @return array{all_done:bool,current:?array<string,mixed>,tasks:array<int,array<string,mixed>>}
      */
-    public function runSlice(): array
+    public function runSlice(?callable $onProgress = null): array
     {
         $current = null;
         foreach ($this->exporters() as $exp) {
             $task = $this->state->task($exp->taskName());
             if ($task['status'] !== 'done') {
-                $current = $this->engine->runSlice($exp);
+                $current = $this->engine->runSlice($exp, $onProgress);
                 break;
             }
         }
@@ -184,6 +215,7 @@ final class Manager
                 'processed' => $task['processed'],
                 'total' => $task['total'],
                 'exported' => (int) $this->state->getSetting('exported:' . $task['name'], '0'),
+                'updated_at' => $task['updated_at'],
             ];
         }
         return $out;

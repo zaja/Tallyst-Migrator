@@ -31,6 +31,7 @@ final class ContentRenderer
     public int $missingAttach = 0;
     public int $unmappedUser = 0;
     public int $parseFail = 0;
+    public int $addedAttach = 0;
 
     /**
      * @param array<int,int> $userMap
@@ -43,9 +44,24 @@ final class ContentRenderer
         $this->attachMap = $attachMap;
     }
 
-    /** Resolve placeholders and parse Markdown -> XML for *.content. */
-    public function render(string $content): string
+    /**
+     * Resolve placeholders and parse Markdown -> XML for *.content.
+     *
+     * @param array<int,int> $attachments ids of the attachments of this post or message.
+     *        XF shows those that are not in the text below it, so they are added at the end.
+     */
+    public function render(string $content, array $attachments = []): string
     {
+        $below = '';
+        foreach ($attachments as $id) {
+            if (isset($this->attachMap[$id]) && !preg_match('/\[\[XF_ATTACH:' . $id . '[|\]]/', $content)) {
+                $below .= "\n[[XF_ATTACH:$id]]";
+                $this->addedAttach++;
+            }
+        }
+        if ($below !== '') {
+            $content = ltrim(rtrim($content) . "\n" . $below);
+        }
         $content = $this->unwrapLinkedImages($content);
         $content = $this->dedentImageLines($content);
         $content = $this->resolvePlaceholders($content);

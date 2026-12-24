@@ -28,6 +28,9 @@ final class UsersExporter extends AbstractExporter
     /** Whether the database has xf_user_profile (signatures live there); otherwise we skip the JOIN. */
     private bool $hasProfile;
 
+    /** Whether the database has xf_user_ban (ban end dates). */
+    private bool $hasBans;
+
     /** Buffer of audit counters for signature conversion (flushed in afterBatch()). */
     private array $auditBuffer = [];
 
@@ -41,6 +44,7 @@ final class UsersExporter extends AbstractExporter
         $this->state = $state;
         $this->md = new Markdown();
         $this->hasProfile = $db->tableExists('user_profile');
+        $this->hasBans = $db->tableExists('user_ban');
     }
 
     public function taskName(): string
@@ -66,11 +70,18 @@ final class UsersExporter extends AbstractExporter
         if ($this->hasProfile) {
             $sql .= ', p.signature AS _signature';
         }
+        if ($this->hasBans) {
+            $sql .= ', b.end_date AS _ban_end';
+        }
         $sql .= ' FROM ' . $u . ' u'
             . ' LEFT JOIN ' . $a . ' a ON a.user_id = u.user_id';
         if ($this->hasProfile) {
             $p = $this->db->quoteIdent($this->db->table('user_profile'));
             $sql .= ' LEFT JOIN ' . $p . ' p ON p.user_id = u.user_id';
+        }
+        if ($this->hasBans) {
+            $b = $this->db->quoteIdent($this->db->table('user_ban'));
+            $sql .= ' LEFT JOIN ' . $b . ' b ON b.user_id = u.user_id';
         }
         return $sql;
     }
@@ -106,6 +117,7 @@ final class UsersExporter extends AbstractExporter
             'is_moderator' => (int) ($row['is_moderator'] ?? 0) === 1,
             'user_state' => (string) ($row['user_state'] ?? ''),
             'is_banned' => (int) ($row['is_banned'] ?? 0) === 1,
+            'ban_end_date' => (int) ($row['_ban_end'] ?? 0), // 0 = permanent
             'register_date' => (int) ($row['register_date'] ?? 0),
             'last_activity' => (int) ($row['last_activity'] ?? 0),
             'message_count' => (int) ($row['message_count'] ?? 0),

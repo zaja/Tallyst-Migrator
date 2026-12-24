@@ -1,6 +1,6 @@
 <?php
 /**
- * PostsExporter — exports xf_post into posts.jsonl (largest volume, ~1M).
+ * PostsExporter — exports xf_post into posts.jsonl (largest volume).
  *
  * Each post is transformed BBCode -> Markdown (AST parser). Attachments,
  * @user mentions and media embeds remain as stable placeholders that import

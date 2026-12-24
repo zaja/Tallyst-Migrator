@@ -1,0 +1,3 @@
+# Real export sets contain private forum data: never commit them
+/incoming/
+/.env

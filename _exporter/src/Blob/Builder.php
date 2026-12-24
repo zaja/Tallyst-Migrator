@@ -96,7 +96,7 @@ final class Builder
      *
      * @return array{all_done:bool,done:int,total:int,current:?array<string,mixed>,set?:array<string,mixed>}
      */
-    public function buildNext(): array
+    public function buildNext(?callable $onProgress = null): array
     {
         $plan = $this->plan();
         $volumes = $plan['volumes'];
@@ -110,7 +110,7 @@ final class Builder
                 continue;
             }
 
-            $built = $this->buildVolume($vol);
+            $built = $this->buildVolume($vol, $onProgress);
             $progress[$name] = $built;
             $this->writeProgress($progress);
             $this->state->log('info', 'build', sprintf(
@@ -310,7 +310,7 @@ final class Builder
      * @param array<string,mixed> $vol
      * @return array{bytes:int,sha256:string,file_count:int,kind:string}
      */
-    private function buildVolume(array $vol): array
+    private function buildVolume(array $vol, ?callable $onProgress = null): array
     {
         $name = (string) $vol['name'];
         /** @var array<int,string> $members */
@@ -332,7 +332,27 @@ final class Builder
         );
         $out = [];
         $rc = 0;
-        exec($cmd, $out, $rc);
+        // $onProgress(bytes, total): packing is the first half of the work, the checksum the second
+        if ($onProgress !== null && function_exists('proc_open')) {
+            $expected = max(1, (int) ($vol['est_bytes'] ?? 0));
+            $log = $tmp . '.log';
+            $proc = proc_open($cmd, [1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
+            if ($proc === false) {
+                throw new \RuntimeException("tar could not be started for {$name}");
+            }
+            while (($status = proc_get_status($proc))['running']) {
+                clearstatcache(true, $tmp);
+                $onProgress(min($expected, (int) @filesize($tmp)), 2 * $expected);
+                usleep(200000);
+            }
+            $rc = $status['exitcode'];
+            proc_close($proc);
+            $out = explode("\n", (string) file_get_contents($log));
+            @unlink($log);
+            clearstatcache(true, $tmp);
+        } else {
+            exec($cmd, $out, $rc);
+        }
         @unlink($listFile);
 
         if ($rc !== 0 || !is_file($tmp)) {
@@ -341,7 +361,23 @@ final class Builder
         }
 
         $bytes = (int) filesize($tmp);
-        $sha = (string) hash_file('sha256', $tmp);
+        $hash = hash_init('sha256');
+        $in = fopen($tmp, 'rb');
+        if ($in === false) {
+            throw new \RuntimeException("Cannot read {$name}");
+        }
+        $read = 0;
+        while (($chunk = hash_update_stream($hash, $in, 16777216)) > 0) {
+            $read += $chunk;
+            if ($onProgress !== null) {
+                $onProgress($bytes + $read, 2 * $bytes);
+            }
+        }
+        fclose($in);
+        if ($read !== $bytes) {
+            throw new \RuntimeException("Reading {$name} failed after {$read} of {$bytes} bytes");
+        }
+        $sha = hash_final($hash);
         rename($tmp, $final);
 
         return [
@@ -539,6 +575,9 @@ final class Builder
                 'xf_version' => $this->xenforoVersion(),
                 'db_name' => $this->db->prefix() !== '' ? $this->dbName() : $this->dbName(),
                 'table_prefix' => $this->db->prefix(),
+                // Lets the importer recognize old links without asking the admin
+                'board_url' => $this->xfOption('boardUrl'),
+                'messages_per_page' => (int) $this->xfOption('messagesPerPage') ?: 20,
             ],
             'strategy' => [
                 'reaction_strategy' => $this->state->getSetting('reaction_strategy', 'fof_reactions'),
@@ -560,6 +599,18 @@ final class Builder
     }
 
     // ------------------------------------------------------------------ utils
+
+    /** A plain XenForo option value; '' when it cannot be read. */
+    private function xfOption(string $id): string
+    {
+        try {
+            $table = $this->db->quoteIdent($this->db->table('option'));
+            $v = $this->db->fetchValue("SELECT option_value FROM $table WHERE option_id = ?", [$id]);
+        } catch (\Throwable $e) {
+            return '';
+        }
+        return is_scalar($v) ? trim((string) $v) : '';
+    }
 
     private function xenforoVersion(): string
     {

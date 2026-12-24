@@ -5,6 +5,7 @@
  * Wires up the endpoints: run.php (status/start/slice/logs), validate.php,
  * build.php, download.php. The heartbeat loop lives in JS; pausing = breaking
  * the loop (state survives in SQLite, "Resume" continues from the cursor).
+ * One click runs all of it: export, then package, then the files to download.
  */
 
 declare(strict_types=1);
@@ -13,9 +14,8 @@ require __DIR__ . '/bootstrap.php';
 
 use XFFM\Security;
 
-(new Security())->enforce();
+(new Security())->enforcePage();
 
-$token = (new Security())->token();
 $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
@@ -96,10 +96,43 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
   .card-h h2{font-size:11.5px;font-weight:700;margin:0;color:var(--muted);text-transform:uppercase;letter-spacing:.7px}
   .card-h .hint{margin-left:auto;font-size:11.5px;color:var(--muted-2)}
 
-  /* ---------- Toolbar ---------- */
-  .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-  .tgroup{display:flex;gap:8px}
-  .tdiv{width:1px;align-self:stretch;background:var(--border);margin:2px 6px}
+  /* ---------- Steps ---------- */
+  .main{padding:24px}
+  .steps{list-style:none;display:flex;gap:10px;margin:0 0 24px;padding:0}
+  .steps li{flex:1;display:flex;align-items:center;gap:11px;padding:12px 14px;border:1px solid var(--border);
+    border-radius:var(--radius-sm);background:var(--surface);color:var(--muted)}
+  .steps .n{width:28px;height:28px;flex:0 0 auto;display:grid;place-items:center;border-radius:50%;
+    border:2px solid #435062;font-weight:700;font-size:13px}
+  .steps b{display:block;font-size:14px;font-weight:600}
+  .steps small{display:block;font-size:12px}
+  .steps li.now{border-color:var(--accent);background:rgba(63,185,80,.09);color:var(--text)}
+  .steps li.now .n{border-color:var(--accent);background:var(--accent);color:#04130a}
+  .steps li.ok{color:var(--text)}
+  .steps li.ok .n{border-color:var(--green);color:var(--green)}
+  .now-h{margin:0 0 6px;font-size:22px;line-height:1.3;font-weight:700;color:#fff}
+  .now-p{margin:0 0 18px;max-width:68ch;font-size:15px;color:#b4bfcc}
+  .main.ready{border-color:var(--green);box-shadow:0 0 0 1px var(--green),var(--shadow)}
+  .main.ready .now-h{color:var(--green)}
+  .main.error .now-p{color:#ffb3ae}
+  .main .overall{margin-bottom:18px}
+  .actions{display:flex;flex-wrap:wrap;gap:10px}
+  .actions button{font-size:15px;padding:12px 20px}
+  .files{margin-top:20px}
+  .next{margin-top:22px;padding:18px 20px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)}
+  .next h3{margin:0 0 10px;font-size:16px;color:#fff}
+  .next ol{margin:0;padding-left:22px}
+  .next li{margin-bottom:10px;line-height:1.6}
+  .next p{margin:4px 0 0;color:#b4bfcc}
+  .next a{color:var(--blue)}
+  .next code,.next pre{font-family:var(--mono);font-size:13px;color:var(--green)}
+  .next pre{margin:6px 0;padding:9px 12px;border-radius:8px;background:var(--surface-3);overflow-x:auto;user-select:all}
+  details.card>summary{cursor:pointer;font-weight:600;color:var(--muted)}
+  details.card[open]>summary{margin-bottom:14px}
+  .tool{display:flex;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--border-soft)}
+  .tool p{margin:0;flex:1;color:var(--muted)}
+  .tool button{flex:0 0 auto;min-width:190px}
+  [hidden]{display:none!important}
+  :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
   button{
     font:600 13px 'Inter',sans-serif;display:inline-flex;align-items:center;gap:7px;
     border:1px solid var(--border);background:var(--surface-3);color:var(--text);
@@ -131,7 +164,7 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
     transform:translateX(-100%);animation:shimmer 1.4s infinite}
   @keyframes shimmer{100%{transform:translateX(100%)}}
   .ovtext{font-family:var(--mono);font-size:12.5px;min-width:240px;text-align:right;color:var(--muted)}
-  .ovtext b{color:var(--text);font-weight:600}
+  .ovtext b{color:var(--text);font-weight:500}
 
   /* ---------- Phases table ---------- */
   table{width:100%;border-collapse:collapse}
@@ -171,10 +204,10 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
   .blob:first-child{border-top:0}
   .blob .bname{display:flex;align-items:center;gap:9px;font-family:var(--mono);font-size:12.5px}
   .blob .bname svg{width:15px;height:15px;stroke:var(--muted)}
-  a.dl{display:inline-flex;align-items:center;gap:6px;color:#04130a;text-decoration:none;font-weight:600;font-size:12.5px;
-    background:linear-gradient(180deg,var(--accent),var(--accent-2));padding:7px 13px;border-radius:8px}
-  a.dl svg{width:14px;height:14px;stroke:#04130a}
-  a.dl:hover{background:linear-gradient(180deg,#4ac75c,#33ad49)}
+  a.dl{display:inline-flex;align-items:center;gap:6px;color:var(--text);text-decoration:none;font-weight:600;font-size:12.5px;
+    background:var(--surface-3);border:1px solid #3a4655;padding:7px 13px;border-radius:8px}
+  a.dl svg{width:14px;height:14px}
+  a.dl:hover{background:#222b37;border-color:var(--accent)}
 
   /* ---------- Log ---------- */
   .log{background:#05080c;border:1px solid var(--border);border-radius:10px;padding:12px 14px;height:200px;
@@ -185,11 +218,16 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
   .log .lc{color:var(--muted-2)}
   .muted{color:var(--muted-2)}
 
+  @media(prefers-reduced-motion:reduce){*,*::after,*::before{animation:none!important;transition:none!important}}
   @media(max-width:680px){
+    .steps{flex-direction:column}
+    .main .overall,.tool{flex-direction:column;align-items:stretch}
+    .main .ovtext{text-align:left}
     body{padding:16px 12px 40px}
     .ovtext{min-width:0}
     .topbar{flex-wrap:wrap}
-    th:nth-child(4),td:nth-child(4){display:none}
+    #phases td:nth-child(n+4),th:nth-child(n+4){display:none}
+    .bar{min-width:50px}
   }
 </style>
 </head>
@@ -211,39 +249,38 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
     <span class="chip ver">v<?= $e(XFFM_VERSION) ?></span>
   </div>
 
-  <div class="card">
-    <div class="toolbar">
-      <div class="tgroup">
-        <button class="primary" id="btn-start"><i data-lucide="play"></i>Start export</button>
-        <button id="btn-toggle"><i data-lucide="step-forward"></i>Resume</button>
-      </div>
-      <div class="tdiv"></div>
-      <div class="tgroup">
-        <button id="btn-validate"><i data-lucide="shield-check"></i>Check integrity</button>
-        <button id="btn-build"><i data-lucide="package"></i>Build set (volumes)</button>
-      </div>
-      <div class="spacer"></div>
-      <button class="danger" id="btn-reset"><i data-lucide="rotate-ccw"></i>Reset</button>
+  <div class="card main" id="main">
+    <ol class="steps">
+      <li id="s1"><span class="n">1</span><span><b>Export</b><small>Read the forum</small></span></li>
+      <li id="s2"><span class="n">2</span><span><b>Package</b><small>Pack everything into files</small></span></li>
+      <li id="s3"><span class="n">3</span><span><b>Download</b><small>Take the files to Flarum</small></span></li>
+    </ol>
+    <div aria-live="polite">
+      <h2 class="now-h" id="now-h">Loading…</h2>
+      <p class="now-p" id="now-p"></p>
     </div>
-  </div>
-
-  <div class="card" id="sets-card">
-    <div class="card-h"><i data-lucide="boxes"></i><h2>Export sets (download)</h2><span class="hint">scp/rsync the whole set folder to the Flarum server</span></div>
-    <div id="build-progress" style="display:none;margin-bottom:14px">
-      <div class="overall">
-        <div class="bigbar run" id="build-wrap"><i id="build-bar"></i></div>
-        <div class="ovtext" id="build-text">&mdash;</div>
-      </div>
+    <div class="overall" id="progress" hidden>
+      <div class="bigbar" id="bar-wrap"><i id="bar"></i></div>
+      <div class="ovtext" id="bar-text"></div>
     </div>
-    <div id="blobs"><span class="muted">No export sets yet. Click "Build set".</span></div>
-  </div>
-
-  <div class="card">
-    <div class="card-h"><i data-lucide="activity"></i><h2>Overall progress</h2></div>
-    <div class="overall">
-      <div class="bigbar" id="ov-wrap"><i id="ov-bar"></i></div>
-      <div class="ovtext" id="ov-text">&mdash;</div>
+    <div class="actions">
+      <button class="primary" id="btn-main" hidden></button>
+      <button class="warn" id="btn-pause" hidden>Pause</button>
     </div>
+    <div class="next" id="next" hidden>
+      <h3>What to do next, on the Flarum server</h3>
+      <ol>
+        <li>Copy the <code>_importer</code> folder into the Flarum folder and run there:
+          <pre>php _importer/run.php status</pre>
+          This creates the <code>flarum_import</code> folder and shows where it is.</li>
+        <li>Upload <b>all</b> the downloaded files to <code>flarum_import/incoming/</code></li>
+        <li>Start the import:
+          <pre>php _importer/run.php all</pre></li>
+      </ol>
+      <p>Turn on the Flarum extensions you need <b>before</b> the import: see
+        <a href="https://github.com/zaja/Tallyst-Migrator#1-prepare-flarum" target="_blank" rel="noopener noreferrer">the guide</a>, step 1.</p>
+    </div>
+    <div class="files" id="files" hidden></div>
   </div>
 
   <div class="card">
@@ -259,6 +296,21 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
     <table><tbody id="integrity"></tbody></table>
   </div>
 
+  <details class="card" id="older" hidden>
+    <summary>Older packages</summary>
+    <div id="older-files"></div>
+  </details>
+
+  <details class="card">
+    <summary>More tools</summary>
+    <div class="tool"><p>Look for problems in the forum data, such as attachments with a missing file. Changes nothing.</p>
+      <button id="btn-validate">Check the data</button></div>
+    <div class="tool"><p>Export everything again, for example after new posts. Finished packages are kept.</p>
+      <button id="btn-again">Export again</button></div>
+    <div class="tool"><p>Delete everything the exporter created, <b>including finished packages</b>. The forum is not touched.</p>
+      <button class="danger" id="btn-reset">Delete everything</button></div>
+  </details>
+
   <div class="card">
     <div class="card-h"><i data-lucide="terminal"></i><h2>Live log</h2></div>
     <div class="log" id="log"></div>
@@ -267,7 +319,6 @@ $e = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8')
 
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
 <script>
-const TOKEN = <?= json_encode($token) ?>;
 // label + lucide icon per phase
 const PHASE_META = {
   groups:{l:'Groups',i:'shield'}, users:{l:'Users',i:'users'},
@@ -280,31 +331,38 @@ const PHASE_META = {
   reaction_types:{l:'Reaction types',i:'sparkles'}, reactions:{l:'Reactions',i:'heart'},
   stage_avatars:{l:'Avatar files (bundle)',i:'link'}, stage_attachments:{l:'Attachment files (bundle)',i:'hard-drive-download'}
 };
-let running=false, paused=false, busy=false, allDone=false;
+// What the page is doing. work: '' | 'export' | 'package' | 'other'
+let work='', pausing=false, error='';
+// What exists on the server
+let tasks=[], sets=[], build={done:0,total:0};
 let rate={t:0,p:0};
 
 const icons = ()=>{ try{ window.lucide && lucide.createIcons(); }catch(e){} };
 function api(endpoint, params={}) {
-  const q = new URLSearchParams({token:TOKEN, ...params});
-  return fetch(endpoint+'?'+q.toString()).then(r=>r.json());
+  const q = new URLSearchParams(params);
+  return fetch(endpoint+'?'+q.toString()).then(async r=>{
+    const text = await r.text();
+    try{ return JSON.parse(text); }catch(e){}
+    // Not our answer: an expired login, or a check/timeout page from Cloudflare or a similar service
+    if(r.status===403 || r.status===429 || r.status===503) throw new Error('Access check needed: reload this page, then continue');
+    if(r.status===504 || r.status===524) throw new Error('The server took too long: wait a minute, reload this page, then continue');
+    throw new Error('Unexpected answer from the server (HTTP '+r.status+')');
+  });
 }
 const fmt = n => Number(n||0).toLocaleString('en-US');
 function human(b){const u=['B','KB','MB','GB'];let i=0,f=b;while(f>=1024&&i<3){f/=1024;i++;}return f.toFixed(1)+' '+u[i];}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function setStatus(txt, mode){ // mode: true/false (legacy) or 'run'|'done'|'err'|''
-  document.getElementById('status-text').textContent=txt;
-  let cls = mode===true?'run':(mode===false?'':mode||'');
-  document.getElementById('status-dot').className = cls;
-}
+const $ = id => document.getElementById(id);
+function setStatus(txt, cls){ $('status-text').textContent=txt; $('status-dot').className=cls||''; }
 
-function renderTasks(tasks){
-  const tb=document.getElementById('phases'); tb.innerHTML='';
-  let totDone=0, doneCount=0, fracSum=0;
+function renderTasks(list){
+  tasks=list;
+  const tb=$('phases'); tb.innerHTML='';
+  let doneCount=0;
   tasks.forEach(t=>{
     const meta = PHASE_META[t.task] || {l:t.task,i:'circle'};
     const frac = t.status==='done' ? 1 : (t.total>0 ? Math.min(1, t.processed/t.total) : 0);
     const pct = Math.round(frac*100);
-    totDone += t.processed; fracSum += frac;
     if(t.status==='done') doneCount++;
     const rowCls = t.status==='done'?'is-done':(t.status==='running'?'is-running':'');
     const badge = t.status==='done'?'<span class="badge b-done">done</span>'
@@ -319,22 +377,8 @@ function renderTasks(tasks){
          <td class="num">${fmt(t.exported)}</td>
        </tr>`);
   });
-  document.getElementById('phase-hint').textContent = doneCount+' / '+tasks.length+' phases done';
-  allDone = tasks.length>0 && doneCount===tasks.length;
-  // Overall: average of per-phase fractions (stable; phase totals are unknown until the phase starts).
-  const pct = tasks.length ? Math.min(100, Math.round(fracSum/tasks.length*100)) : 0;
-  document.getElementById('ov-bar').style.width = pct+'%';
-  let eta='';
-  const now=Date.now()/1000;
-  if(running && rate.t>0 && pct>rate.p){
-    const dp=(pct-rate.p)/(now-rate.t);            // %/s
-    if(dp>0){ eta=' · ETA '+Math.max(0,Math.round((100-pct)/dp))+'s'; }
-  }
-  if(!running || pct>rate.p) rate={t:now,p:pct};
-  document.getElementById('ov-text').innerHTML = `<b>${pct}%</b> · ${doneCount}/${tasks.length} phases · ${fmt(totDone)} rows${eta}`;
-  // Refresh the idle button state (e.g. "Resume" grayed when all phases are done).
-  // During the export, setRunningUI owns the toggle, so we leave it alone to avoid flicker.
-  if(!running) applyUi(); else icons();
+  $('phase-hint').textContent = doneCount+' / '+tasks.length+' phases done';
+  render();
 }
 
 function renderLogs(logs){
@@ -347,150 +391,179 @@ function renderLogs(logs){
   el.scrollTop=el.scrollHeight;
 }
 async function refreshLogs(){ try{const r=await api('run.php',{action:'logs'}); if(r.ok) renderLogs(r.logs);}catch(e){} }
-async function refreshStatus(){ const r=await api('run.php',{action:'status'}); if(r.ok) renderTasks(r.tasks); }
-async function refreshBlobs(){
-  const r=await api('download.php'); const el=document.getElementById('blobs');
-  if(!r.ok||!r.sets||!r.sets.length){ el.innerHTML='<span class="muted">No export sets yet. Click "Build set".</span>'; return; }
-  el.innerHTML = r.sets.map(s=>{
-    const link=(f)=>`download.php?token=${encodeURIComponent(TOKEN)}&set=${encodeURIComponent(s.name)}&file=${encodeURIComponent(f)}`;
-    const man=`<div class="blob">
-        <span class="bname"><i data-lucide="file-json"></i>export_manifest.json <span class="muted">· TOC + sha256</span></span>
-        <a class="dl" href="${link('export_manifest.json')}"><i data-lucide="download"></i>Download</a>
-      </div>`;
-    const vols=s.volumes.map(v=>`<div class="blob">
-        <span class="bname"><i data-lucide="package"></i>${esc(v.name)} <span class="muted">· ${human(v.bytes)}${v.kind?(' · '+esc(v.kind)):''}</span></span>
-        <a class="dl" href="${link(v.name)}"><i data-lucide="download"></i>Download</a>
-      </div>`).join('');
-    return `<div style="margin-bottom:14px">
-       <div style="font-family:var(--mono);font-size:12.5px;color:var(--text);margin-bottom:6px">
-         <i data-lucide="boxes"></i> ${esc(s.name)} <span class="muted">· ${human(s.bytes)} · ${s.volume_count} vol.</span></div>
-       ${man}${vols}
-     </div>`;
-  }).join('');
-  icons();
+async function refresh(){
+  const [st, dl, bu] = await Promise.all([api('run.php',{action:'status'}), api('download.php'), api('build.php',{action:'status'})]);
+  must(st); must(dl); must(bu);
+  sets = (dl.sets||[]).filter(s=>s.has_manifest);
+  build = bu;
+  renderTasks(st.tasks);
 }
 
-// Single source of truth for the buttons. States:
-//   running  — export in progress (toggle = Pause, everything else locked)
-//   busy     — blocking action (build / integrity / reset): EVERYTHING locked
-//   allDone  — all phases done: nothing to "Resume" (toggle grayed)
-function applyUi(){
-  const t=document.getElementById('btn-toggle');
-  const others=['btn-start','btn-validate','btn-build','btn-reset'];
-  document.getElementById('ov-wrap').classList.toggle('run', running);
-  if(running){
-    t.innerHTML='<i data-lucide="pause"></i>Pause';
-    t.className='warn'; t.disabled=false;                       // pause is always available
-    others.forEach(id=>document.getElementById(id).disabled=true);
+const exported = ()=> tasks.length>0 && tasks.every(t=>t.status==='done');
+const started  = ()=> tasks.some(t=>t.status!=='pending');
+// The package made from the current export; older ones do not count
+function readySet(){
+  if(!exported() || build.total>0) return null;
+  const finished = Math.max(...tasks.map(t=>t.updated_at||0));
+  return sets[0] && sets[0].mtime>=finished ? sets[0] : null;
+}
+
+function fileRows(s){
+  const row=(name,info)=>`<div class="blob">
+      <span class="bname"><i data-lucide="package"></i>${esc(name)} <span class="muted">${info}</span></span>
+      <a class="dl" href="download.php?set=${encodeURIComponent(s.name)}&file=${encodeURIComponent(name)}"><i data-lucide="download"></i>Download</a>
+    </div>`;
+  return row('export_manifest.json','· list of files')+s.volumes.map(v=>row(v.name,'· '+human(v.bytes))).join('');
+}
+
+// Draws the main panel. The single place that decides what the user sees next.
+function render(){
+  const set = readySet();
+  let step, title, text, main='', pct=null, info='', state='';
+
+  if(work==='package' || (!work && exported() && !set)){
+    step=2;
+    pct = build.total ? Math.round(build.done/build.total*100) : 0;
+    info = build.total ? `<b>${pct}%</b> · ${build.done} of ${build.total} files` : 'Preparing…';
+    if(work){
+      title='Step 2 of 3: creating the package';
+      text='Everything is being packed into files you can download. Keep this page open. Large files take a while.';
+    } else {
+      title='Not finished yet: the package is missing';
+      text='The forum has been read, but there is nothing to download until the package is created.';
+      main = build.done ? 'Continue creating the package' : 'Create the package';
+      if(!build.total) pct=null;
+    }
+  } else if(set){
+    step=3; state='ready';
+    title='✓ Done. Your package is ready to download';
+    text=`${set.volume_count+1} files, ${human(set.bytes)}. The import needs every one of them.`;
+    main='Download all files';
   } else {
-    t.innerHTML='<i data-lucide="step-forward"></i>Resume';
-    t.className=''; t.disabled = busy || allDone;               // grayed while busy or all done
-    others.forEach(id=>document.getElementById(id).disabled=busy);
+    step=1;
+    const sum=tasks.reduce((a,t)=>a+(t.status==='done'?1:(t.total>0?Math.min(1,t.processed/t.total):0)),0);
+    pct = tasks.length ? Math.floor(sum/tasks.length*100) : 0;
+    info=`<b>${pct}%</b> · ${tasks.filter(t=>t.status==='done').length} of ${tasks.length} phases${eta(pct)}`;
+    if(work==='export'){
+      title='Step 1 of 3: reading the forum';
+      text='Keep this page open. The package is created automatically afterwards.';
+    } else if(started()){
+      title='Paused'; text='Nothing is lost. Continue where you left off.'; main='Resume';
+    } else {
+      title='Export your forum'; pct=null; main='Start export';
+      text='One click reads the forum and creates a package for Flarum. Nothing on the forum is changed.';
+    }
   }
+  if(error){ state='error'; title='Stopped'; text=error; }
+  if(pausing){ text='Pausing after the current part…'; }
+
+  [1,2,3].forEach(n=>{
+    const done = n<step, li=$('s'+n);
+    li.className = done?'ok':(n===step?'now':'');
+    li.querySelector('.n').textContent = done?'✓':n;
+    n===step ? li.setAttribute('aria-current','step') : li.removeAttribute('aria-current');
+  });
+  $('main').className='card main '+state;
+  if($('now-h').textContent!==title) $('now-h').textContent=title;
+  if($('now-p').textContent!==text) $('now-p').textContent=text;
+  $('progress').hidden = pct===null;
+  if(pct!==null){ $('bar').style.width=pct+'%'; $('bar-text').innerHTML=info; $('bar-wrap').classList.toggle('run',!!work); }
+  $('btn-main').hidden = !main || !!work; $('btn-main').textContent=main;
+  $('btn-pause').hidden = !['export','package'].includes(work); $('btn-pause').disabled=pausing;
+  ['btn-validate','btn-again','btn-reset'].forEach(id=>$(id).disabled=!!work);
+  $('files').hidden = $('next').hidden = !set || !!work;
+  const files = set ? fileRows(set) : '';
+  if($('files').dataset.set !== (set?set.name:'')){ $('files').innerHTML=files; $('files').dataset.set=set?set.name:''; }
+  const old = sets.filter(s=>s!==set);
+  $('older').hidden = !old.length;
+  $('older-files').innerHTML = old.map(s=>`<p><b>${esc(s.name)}</b> <span class="muted">· ${human(s.bytes)}</span></p>${fileRows(s)}`).join('');
+
+  if(!work) setStatus(error?'Stopped':(set?'Ready to download':(started()?'Not finished':'Ready to start')), error?'err':(set?'done':''));
+  else setStatus(work==='other'?'Working…':title,'run');
+  document.title = (work && pct!==null ? pct+'% · ' : (set?'✓ Ready · ':''))+'Tallyst Exporter';
   icons();
 }
-function setRunningUI(on){
-  running=on;
-  applyUi();
-  setStatus(on?'Export in progress…':'Paused / ready', on?'run':'');
-}
-function setBusy(on){ busy=on; applyUi(); }
 
-async function loop(){
-  setRunningUI(true); paused=false; rate={t:0,p:0};
-  while(running && !paused){
-    let r;
-    try{ r=await api('run.php',{action:'slice'}); }
-    catch(e){ setStatus('Slice error — paused', 'err'); break; }
-    if(r.ok){ renderTasks(r.tasks); refreshLogs();
-      if(r.all_done){ setRunningUI(false); setStatus('Export complete ✓', 'done'); refreshLogs(); return; } }
-  }
-  setRunningUI(false);
+function eta(pct){
+  const now=Date.now()/1000;
+  if(work!=='export'){ rate={t:0,p:0}; return ''; }
+  if(!rate.t){ rate={t:now,p:pct}; return ''; }
+  if(pct<=rate.p) return '';
+  const min=Math.ceil((100-pct)*(now-rate.t)/(pct-rate.p)/60);
+  return ' · about '+min+' min left';
+}
+
+// Runs one piece of work with the buttons locked and errors shown.
+async function run(kind, fn){
+  if(work) return;
+  work=kind; pausing=false; error=''; render();
+  try{ await fn(); }
+  catch(e){ error=e.message; }
+  work=''; pausing=false;
+  try{ await refresh(); }catch(e){ error=error||e.message; render(); }
   refreshLogs();
 }
+function must(r){ if(!r.ok) throw new Error(r.error||'Unknown error'); return r; }
 
-document.getElementById('btn-start').onclick = async ()=>{
-  if(busy || running) return;
-  if(!confirm('Start a FRESH export? The existing output (current) and build/ will be reset.')) return;
-  setBusy(true); setStatus('Resetting…', 'run');
-  try{ await api('run.php',{action:'start'}); await refreshStatus(); }
-  finally{ busy=false; }   // don't raise idle UI — loop() takes over immediately (running)
-  loop();
-};
-document.getElementById('btn-toggle').onclick = ()=>{
-  if(busy || allDone) return;            // grayed: blocking action or nothing to resume
-  if(running){ paused=true; setStatus('Pausing after the current slice…', 'run'); }
-  else { loop(); }
-};
-document.getElementById('btn-reset').onclick = async ()=>{
-  if(busy || running) return;
-  if(!confirm('Full RESET — irreversibly deletes:\n• export state + current output (*.jsonl + files/)\n• build/ (unfinished set)\n• ALL built sets (blobs) available for download\n\nContinue?')) return;
-  setBusy(true); setStatus('Resetting…', 'run');
-  let purged=0;
-  try{
-    const r=await api('run.php',{action:'reset'});
-    purged=(r&&r.purged_sets)||0;
-    await refreshStatus(); await refreshBlobs(); refreshLogs();
+async function doExport(){
+  while(!pausing){
+    const r=must(await api('run.php',{action:'slice'}));
+    renderTasks(r.tasks); refreshLogs();
+    if(r.all_done) return doPackage();
   }
-  finally{ setBusy(false); }
-  setStatus(purged?('Reset done · deleted '+purged+' '+(purged===1?'set':'sets')):'Reset done', '');
+}
+async function doPackage(){
+  work='package'; render();
+  if(pausing) return;
+  build=must(await api('build.php',{action:'plan'})); render();
+  while(!pausing){
+    const r=must(await api('build.php',{action:'slice'}));
+    if(r.all_done) return;
+    build={done:r.done,total:r.total}; render(); refreshLogs();
+  }
+}
+async function startOver(){
+  must(await api('run.php',{action:'start'}));
+  build={done:0,total:0};
+  await refresh();
+  await doExport();
+}
+// The browser may ask once whether this page can download several files
+async function downloadAll(){
+  for(const a of $('files').querySelectorAll('a.dl')){ a.click(); await new Promise(r=>setTimeout(r,1500)); }
+}
+
+$('btn-main').onclick = ()=>{
+  if(readySet()) return downloadAll();
+  if(exported()) return run('package', doPackage);
+  if(started())  return run('export', doExport);
+  run('export', startOver);
 };
-document.getElementById('btn-validate').onclick = async ()=>{
-  if(busy || running) return;
-  setBusy(true); setStatus('Checking integrity… (~10s)', 'run');
-  try{
-    const r=await api('validate.php');
-    const card=document.getElementById('integrity-card'), tb=document.getElementById('integrity');
-    card.style.display='block';
-    tb.innerHTML = r.checks.map(c=>`<tr class="int-row"><td style="width:78px"><span class="int-badge int-${esc(c.status)}">${esc(c.status)}</span></td>
-       <td>${esc(c.label)}</td><td class="num" style="width:90px">${fmt(c.count)}</td><td class="muted">${esc(c.detail)}</td></tr>`).join('');
-    const warns = r.checks.filter(c=>c.status==='warn').length, errs = r.checks.filter(c=>c.status==='error').length;
-    document.getElementById('int-hint').textContent = errs?`${errs} errors, ${warns} warnings`:(warns?`${warns} warnings`:'clean');
-    setStatus(r.ok?(r.has_warnings?'Integrity: warnings':'Integrity: clean'):'Integrity: ERRORS', r.ok?(r.has_warnings?'':'done'):'err');
-  }catch(e){ setStatus('Integrity: CHECK FAILED', 'err'); }
-  finally{ setBusy(false); }
+$('btn-pause').onclick = ()=>{ pausing=true; render(); };
+$('btn-again').onclick = ()=>{
+  if(confirm('Export everything again?\n\nFinished packages are kept. An unfinished export is discarded.')) run('export', startOver);
 };
-document.getElementById('btn-build').onclick = async ()=>{
-  if(busy || running) return;
-  setBusy(true);   // locks ALL buttons (incl. "Resume" -> grayed) while building
-  const bp=document.getElementById('build-progress'),
-        bbar=document.getElementById('build-bar'),
-        btext=document.getElementById('build-text');
-  bp.style.display='block'; bbar.style.width='0%';
-  btext.innerHTML='Preparing volume plan…';
-  setStatus('Building export set…', 'run');
-  try{
-    const p=await api('build.php',{action:'plan'});
-    let total = (p.ok && p.total) ? p.total : 0;
-    if(total) btext.innerHTML='<b>0%</b> · 0/'+total+' volumes';
-    while(true){
-      const r=await api('build.php',{action:'slice'});
-      if(!r.ok){ setStatus('Build error', 'err'); btext.textContent='Build error'; break; }
-      refreshLogs();
-      total = r.total || total;
-      if(r.all_done){
-        const s=r.set;
-        bbar.style.width='100%';
-        btext.innerHTML='<b>Done ✓</b> · '+s.volume_count+' volumes · '+s.total_bytes_human;
-        setStatus('Export set complete ✓ '+s.total_bytes_human+' · '+s.volume_count+' vol.', 'done');
-        await refreshBlobs();
-        setTimeout(()=>{ bp.style.display='none'; }, 6000);
-        break;
-      }
-      const pct = total ? Math.round(r.done/total*100) : 0;
-      bbar.style.width = pct+'%';
-      btext.innerHTML='<b>'+pct+'%</b> · volume '+r.done+'/'+total+' ('+esc(r.current.name)+')';
-      setStatus('Building volume '+r.done+'/'+total+'…', 'run');
-    }
-  }catch(e){ setStatus('Error building set', 'err'); document.getElementById('build-text').textContent='Build error'; }
-  finally{ setBusy(false); }   // unlock buttons (respects running/allDone)
-  icons();
+$('btn-reset').onclick = ()=>{
+  if(confirm('Delete everything the exporter created, INCLUDING finished packages?\n\nThe forum is not touched. This cannot be undone.'))
+    run('other', async()=>{ must(await api('run.php',{action:'reset'})); });
 };
+$('btn-validate').onclick = ()=> run('other', async()=>{
+  const r=await api('validate.php');
+  if(!r.checks) throw new Error(r.error||'The check failed');
+  $('integrity-card').style.display='block';
+  $('integrity').innerHTML = r.checks.map(c=>`<tr class="int-row"><td style="width:78px"><span class="int-badge int-${esc(c.status)}">${esc(c.status)}</span></td>
+     <td>${esc(c.label)}</td><td class="num" style="width:90px">${fmt(c.count)}</td><td class="muted">${esc(c.detail)}</td></tr>`).join('');
+  const n=st=>r.checks.filter(c=>c.status===st).length;
+  $('int-hint').textContent = n('error')||n('warn') ? n('error')+' errors, '+n('warn')+' warnings' : 'No problems found';
+  $('integrity-card').scrollIntoView({block:'nearest'});
+});
+// Leaving would stop the work (it can be resumed)
+window.addEventListener('beforeunload', e=>{ if(work==='export'||work==='package') e.preventDefault(); });
 
 // Init
-icons();
-refreshStatus(); refreshLogs(); refreshBlobs();
-setInterval(()=>{ if(running) refreshLogs(); }, 4000);
+refresh().catch(e=>{ error=e.message; render(); });
+refreshLogs();
+setInterval(()=>{ if(work) refreshLogs(); }, 4000);
 </script>
 </body>
 </html>

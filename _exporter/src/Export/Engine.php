@@ -54,9 +54,10 @@ final class Engine
     /**
      * Process a single time slice for the given exporter.
      *
+     * @param callable(int,int):void|null $onProgress called with processed and total after each batch
      * @return array{task:string,status:string,processed:int,exported:int,total:int,cursor:int,done:bool,elapsed:float}
      */
-    public function runSlice(ExporterInterface $exp): array
+    public function runSlice(ExporterInterface $exp, ?callable $onProgress = null): array
     {
         $taskName = $exp->taskName();
         $task = $this->state->task($taskName);
@@ -110,6 +111,9 @@ final class Engine
 
             // Hook after a committed batch (e.g. flush the audit buffer).
             $exp->afterBatch();
+            if ($onProgress !== null) {
+                $onProgress($processed, $total);
+            }
 
             gc_collect_cycles();
 

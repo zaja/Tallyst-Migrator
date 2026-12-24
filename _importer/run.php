@@ -5,6 +5,7 @@
  * Usage:
  *   php _importer/run.php status         show phase progress + audit
  *   php _importer/run.php all            run the entire import in order (skip done)
+ *   php _importer/run.php links          fix old forum links (after 'all')
  *   php _importer/run.php groups         import groups (user_groups.jsonl)
  *   php _importer/run.php users          import users (users.jsonl)
  *   php _importer/run.php reset          delete import state (does NOT touch the Flarum database)
@@ -32,6 +33,7 @@ use XFIM\Import\TagsImporter;
 use XFIM\Import\UsersImporter;
 use XFIM\State;
 use XFIM\Support\ContentRenderer;
+use XFIM\Support\DialogPlan;
 use XFIM\Support\LinkRewriter;
 use XFIM\Support\RedirectMap;
 
@@ -54,6 +56,7 @@ $state = new State();
 $blobCommands = ['all', 'groups', 'users', 'avatars', 'signatures', 'tags', 'pages',
     'discussions', 'attachments', 'posts', 'dialogs', 'likes'];
 if (in_array($cmd, $blobCommands, true)) {
+    requireTags();
     ensureImportReady();
 }
 
@@ -126,6 +129,12 @@ switch ($cmd) {
         (new RecountImporter($state))->run();
         break;
 
+    case 'links':
+        banner('LINKS');
+        cmdRedirectMap($state, array_slice($argv, 2));
+        cmdRewriteLinks($state);
+        break;
+
     case 'redirect-map':
         cmdRedirectMap($state, array_slice($argv, 2));
         break;
@@ -143,6 +152,11 @@ switch ($cmd) {
         cmdResetFlarum($state, $argv[2] ?? '');
         break;
 
+    case 'reset-dialogs':
+        banner('RESET-DIALOGS');
+        cmdResetDialogs($state);
+        break;
+
     case 'reset-posts':
         banner('RESET-POSTS');
         cmdResetPosts($state);
@@ -150,7 +164,7 @@ switch ($cmd) {
 
     default:
         fwrite(STDERR, "Unknown command: $cmd\n");
-        fwrite(STDERR, "Available: status | all | groups | users | avatars | signatures | tags | pages | discussions | attachments | posts | dialogs | likes | recount | redirect-map | rewrite-links | reset-posts | reset | reset-flarum\n");
+        fwrite(STDERR, "Available: status | all | links | groups | users | avatars | signatures | tags | pages | discussions | attachments | posts | dialogs | likes | recount | redirect-map | rewrite-links | reset-posts | reset-dialogs | reset | reset-flarum\n");
         exit(1);
 }
 
@@ -207,6 +221,19 @@ function banner(string $phase): void
 
     // Boot Flarum early so it reports an error early if something is missing.
     FlarumApp::boot();
+}
+
+/**
+ * Flarum attaches forum permissions to tags. Without flarum/tags, threads from
+ * private forums would become public, so refuse to import.
+ */
+function requireTags(): void
+{
+    if (!FlarumApp::boot()->make(\Flarum\Extension\ExtensionManager::class)->isEnabled('flarum-tags')) {
+        fwrite(STDERR, "The flarum/tags extension is required: without it, private forums would become public.\n");
+        fwrite(STDERR, "Enable it in the Flarum admin and run the command again.\n");
+        exit(1);
+    }
 }
 
 /** Is the blob ready to read (extracted export -> users.jsonl exists). */
@@ -347,8 +374,37 @@ function cmdAll(State $state): void
     $mins = round((microtime(true) - $started) / 60, 1);
     fwrite(STDOUT, "\n" . str_repeat('=', 60) . "\n");
     fwrite(STDOUT, "  ALL PHASES DONE — $ran run, $skipped skipped, {$mins} min.\n");
-    fwrite(STDOUT, "  Check: php _importer/run.php status\n");
+    $install = redirectInstallCommands();
+    if ($install === []) {
+        fwrite(STDOUT, "\n  NEXT STEP — fix links to the old forum:\n");
+        fwrite(STDOUT, "    php _importer/run.php links\n");
+    } else {
+        fwrite(STDOUT, "\n  NEXT STEPS\n\n");
+        fwrite(STDOUT, "  1. So that old links from Google and other sites keep working,\n");
+        fwrite(STDOUT, "     turn on the free redirect extension. In the Flarum folder run:\n\n");
+        fwrite(STDOUT, '       ' . implode("\n       ", $install) . "\n\n");
+        fwrite(STDOUT, "  2. Fix links to the old forum inside posts:\n\n");
+        fwrite(STDOUT, "       php _importer/run.php links\n\n");
+        fwrite(STDOUT, "  Details: README.md, step 4.\n");
+    }
     fwrite(STDOUT, str_repeat('=', 60) . "\n");
+}
+
+/**
+ * What the admin still has to run to turn on tallyst/xf-redirect; empty if it is on.
+ *
+ * @return array<int,string>
+ */
+function redirectInstallCommands(): array
+{
+    $extensions = FlarumApp::boot()->make(\Flarum\Extension\ExtensionManager::class);
+    if ($extensions->isEnabled('tallyst-xf-redirect')) {
+        return [];
+    }
+    $enable = 'php flarum extension:enable tallyst-xf-redirect';
+    return $extensions->getExtension('tallyst-xf-redirect') !== null
+        ? [$enable]
+        : ['composer require "tallyst/xf-redirect:^1.0"', $enable];
 }
 
 function cmdStatus(State $state): void
@@ -407,34 +463,41 @@ function cmdStatus(State $state): void
 }
 
 /**
- * Emits flarum_import/redirects.jsonl (map for the premium redirect extension).
- * Run AFTER the import (needs the tags table + idmap 'user').
- */
-/**
- * @param array<int,string> $args additional (old) domains; separated by space or comma
+ * Writes flarum_import/redirects.jsonl and, when the redirect extension is
+ * enabled, loads it there. Run AFTER the import (needs the tags table + idmap).
+ *
+ * @param array<int,string> $args old forum addresses, separated by space or comma
  */
 function cmdRedirectMap(State $state, array $args = []): void
 {
-    FlarumApp::boot();
-    // allow "a.com,b.com" and "a.com b.com"
-    $extra = [];
-    foreach ($args as $a) {
-        foreach (explode(',', $a) as $d) {
-            $d = trim($d);
-            if ($d !== '') {
-                $extra[] = $d;
-            }
-        }
+    $container = FlarumApp::boot();
+    $old = preg_split('/[\s,]+/', implode(' ', $args), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $r = (new RedirectMap($state))->generate($old);
+
+    fwrite(STDOUT, "New address:   {$r['base_url']}\n");
+    fwrite(STDOUT, 'Known domains: ' . implode(', ', $r['domains']) . "\n");
+    if ($r['paths'] !== []) {
+        fwrite(STDOUT, 'Old folder:    ' . implode(', ', $r['paths']) . "\n");
     }
-    $r = (new RedirectMap($state))->generate($extra);
-    fwrite(STDOUT, "redirects.jsonl -> {$r['file']}\n");
-    fwrite(STDOUT, sprintf(
-        "  base_url=%s · domains=%d · nodes=%d (tag:%d skip:%d) · user exceptions=%d\n",
-        $r['base_url'], $r['domains'], $r['nodes'], $r['node_tags'], $r['node_skipped'], $r['user_exceptions']
-    ));
-    if ($extra === []) {
-        fwrite(STDOUT, "NOTE: when changing the domain, add the old domains, e.g.:\n");
-        fwrite(STDOUT, "  php _importer/run.php redirect-map old-domain.com\n");
+    if ($r['board_url'] === '' && $old === []) {
+        fwrite(STDOUT, "NOTE: this export does not say where the old forum was. If its address was\n");
+        fwrite(STDOUT, "      different, run:  php _importer/run.php links old-forum.com\n");
+    }
+    fwrite(STDOUT, sprintf("Map:           %d forums, %d attachments, %d changed users -> %s\n",
+        $r['node_tags'], $r['attachments'], $r['user_exceptions'], $r['file']));
+
+    $install = redirectInstallCommands();
+    if ($install !== []) {
+        // redirect-map, not links: it does not touch posts, so it is safe at any time
+        $install[] = rtrim('php _importer/run.php redirect-map ' . implode(' ', array_map('escapeshellarg', $old)));
+        fwrite(STDOUT, "Redirects:     OFF. Old links from Google and other sites will not work until you run\n");
+        fwrite(STDOUT, "               this in the Flarum folder (details: README.md, step 4):\n\n");
+        fwrite(STDOUT, '                 ' . implode("\n                 ", $install) . "\n\n");
+    } elseif (!class_exists(\Tallyst\XfRedirect\MapImporter::class)) {
+        fwrite(STDOUT, "Redirects:     update tallyst/xf-redirect to 1.0 or newer and run this command again.\n\n");
+    } else {
+        $n = $container->make(\Tallyst\XfRedirect\MapImporter::class)->import($r['file']);
+        fwrite(STDOUT, "Redirects:     active ($n records loaded into tallyst/xf-redirect)\n\n");
     }
 }
 
@@ -454,15 +517,21 @@ function cmdRewriteLinks(State $state): void
         exit(1);
     }
     $hosts = [];
+    $oldPaths = [];
+    $nodeNames = [];
     $baseUrl = rtrim((string) (require XFIM_XF_ROOT . '/config.php')['url'] ?? '', '/');
     $perPage = 20;
-    foreach (file($mapFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-        $r = json_decode($line, true);
+    foreach (new \SplFileObject($mapFile) as $line) { // line by line: the map also lists attachments
+        $r = json_decode((string) $line, true);
         if (!is_array($r)) {
             continue;
         }
         if (($r['type'] ?? '') === 'domain' && !empty($r['host'])) {
             $hosts[] = (string) $r['host'];
+        } elseif (($r['type'] ?? '') === 'path') {
+            $oldPaths[] = (string) $r['path'];
+        } elseif (($r['type'] ?? '') === 'node' && !empty($r['node_name'])) {
+            $nodeNames[(string) $r['node_name']] = (int) $r['node_id'];
         } elseif (($r['type'] ?? '') === 'meta') {
             $baseUrl = rtrim((string) ($r['new_base_url'] ?? $baseUrl), '/');
             $perPage = (int) ($r['xf_per_page'] ?? 20) ?: 20;
@@ -481,19 +550,20 @@ function cmdRewriteLinks(State $state): void
         }
     }
 
-    $rewriter = new LinkRewriter($db, $hosts, $baseUrl, $perPage, $userExceptions);
+    $rewriter = new LinkRewriter($db, $hosts, $baseUrl, $perPage, $userExceptions, $oldPaths, $nodeNames);
     $renderer = new ContentRenderer(FlarumApp::formatter(), $state->getMap('user'), $state->getAttachMap());
-    fwrite(STDOUT, "Domains: " . implode(', ', $hosts) . "\n");
-    fwrite(STDOUT, "Target base: $baseUrl\n");
+    fwrite(STDOUT, "Rewriting old links in posts, messages and signatures...\n");
 
     // posts.jsonl -> posts.content
-    $posts = rewriteContentFrom($db, 'posts.jsonl', 'posts', 'post_id', $rewriter, $renderer);
+    $posts = rewriteContentFrom($db, 'posts.jsonl', 'posts', 'post_id', 'post', $rewriter, $renderer);
     // conversation_messages.jsonl -> dialog_messages.content
-    $pms = rewriteContentFrom($db, 'conversation_messages.jsonl', 'dialog_messages', 'message_id', $rewriter, $renderer);
-    // users.jsonl.signature -> users.signature (uvjetno: fof/signature)
+    $plan = new DialogPlan($state->getMap('user'));
+    $pms = rewriteContentFrom($db, 'conversation_messages.jsonl', 'dialog_messages', 'message_id', 'conversation_message', $rewriter, $renderer,
+        static fn (int $id, string $content): string => $plan->withTitle($id, $content));
+    // users.jsonl.signature -> users.signature (only with fof/signature)
     $sigs = rewriteSignatures($state, $db, $rewriter);
 
-    fwrite(STDOUT, "\nDone: posts=$posts, PM messages=$pms, signatures=$sigs updated; links rewritten={$rewriter->rewritten}.\n");
+    fwrite(STDOUT, "Done: posts=$posts, PM messages=$pms, signatures=$sigs updated; links rewritten={$rewriter->rewritten}.\n");
 }
 
 /**
@@ -562,13 +632,16 @@ function rewriteContentFrom(
     string $jsonl,
     string $table,
     string $idKey,
+    string $attachmentType,
     LinkRewriter $rewriter,
-    ContentRenderer $renderer
+    ContentRenderer $renderer,
+    ?callable $decorate = null
 ): int {
     $reader = new \XFIM\BlobReader($jsonl);
-    if (!$reader->exists()) {
+    if (!$reader->exists() || !$db->getSchemaBuilder()->hasTable($table)) {
         return 0;
     }
+    $attachments = \XFIM\BlobReader::attachmentsOf($attachmentType);
     $updated = 0;
     $batch = [];
     $flush = function () use (&$batch, $db, $table, &$updated): void {
@@ -591,7 +664,10 @@ function rewriteContentFrom(
         if ($rewritten === $src) {
             continue; // no link was resolved
         }
-        $batch[(int) $row[$idKey]] = $renderer->render($rewritten);
+        if ($decorate !== null) {
+            $rewritten = $decorate((int) $row[$idKey], $rewritten);
+        }
+        $batch[(int) $row[$idKey]] = $renderer->render($rewritten, $attachments[(int) $row[$idKey]] ?? []);
         if (count($batch) >= 200) {
             $flush();
         }
@@ -610,6 +686,23 @@ function cmdReset(): void
     }
     fwrite(STDOUT, "Import state deleted: $file\n");
     fwrite(STDOUT, "(The Flarum database was NOT touched.)\n");
+}
+
+/**
+ * Empty only the private messages, so that `dialogs` can import them again.
+ */
+function cmdResetDialogs(State $state): void
+{
+    $db = FlarumApp::db();
+    if ($db->getSchemaBuilder()->hasTable('dialogs')) {
+        fwrite(STDOUT, 'Private conversations deleted from Flarum: ' . $db->table('dialogs')->count() . "\n");
+        $db->table('dialogs')->update(['first_message_id' => null, 'last_message_id' => null]);
+        $db->table('dialogs')->delete(); // messages and members follow (ON DELETE CASCADE)
+    }
+    $pdo = $state->pdo();
+    $pdo->prepare('DELETE FROM tasks WHERE name = ?')->execute(['dialogs']);
+    $pdo->prepare('DELETE FROM audit WHERE channel = ?')->execute(['dialogs']);
+    fwrite(STDOUT, "Import them again with: php _importer/run.php dialogs, then links\n");
 }
 
 /**

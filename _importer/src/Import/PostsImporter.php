@@ -13,7 +13,7 @@
  * a counter per discussion in reading order (the file is monotonic by post_id =
  * chronological). Resume-safe: on resume it preloads MAX(number) from the database.
  *
- * state: 'deleted' -> hidden_at; otherwise visible. All is_approved=1.
+ * state: 'deleted' -> hidden_at; 'moderated' -> awaiting approval; otherwise visible.
  *
  * Written with the raw query builder (without Eloquent events). Recount/reindex at the end.
  */
@@ -85,6 +85,8 @@ final class PostsImporter extends AbstractImporter
         $this->state->ensureTask($this->name(), $total);
         $this->state->updateTask($this->name(), 'running', $skip, $skip);
 
+        $missing = $this->missingColumns('posts');
+        $attachments = \XFIM\BlobReader::attachmentsOf('post');
         $buffer = [];
         $processed = $skip;
         $inserted = 0;
@@ -106,26 +108,29 @@ final class PostsImporter extends AbstractImporter
             $this->counter[$discId] = $number;
 
             $createdAt = $this->dt((int) ($row['post_date'] ?? 0)) ?? date('Y-m-d H:i:s');
-            $deleted = (string) ($row['state'] ?? 'visible') === 'deleted';
+            $state = (string) ($row['state'] ?? 'visible');
+            // Without flarum/approval there is no approval queue: hide it instead of publishing it
+            $deleted = $state === 'deleted' || ($state === 'moderated' && isset($missing['is_approved']));
+            $isApproved = $state === 'moderated' && !$deleted ? 0 : 1;
 
             $edited = (int) ($row['edit_count'] ?? 0) > 0 && (int) ($row['last_edit_date'] ?? 0) > 0;
 
-            $buffer[] = [
+            $buffer[] = array_diff_key([
                 'id' => $postId,
                 'discussion_id' => $discId,
                 'number' => $number,
                 'created_at' => $createdAt,
                 'user_id' => $this->mapUser((int) ($row['user_id'] ?? 0)),
                 'type' => 'comment',
-                'content' => $this->renderer->render((string) ($row['content'] ?? '')),
+                'content' => $this->renderer->render((string) ($row['content'] ?? ''), $attachments[$postId] ?? []),
                 'edited_at' => $edited ? $this->dt((int) $row['last_edit_date']) : null,
                 'edited_user_id' => $edited ? $this->mapUser((int) ($row['last_edit_user_id'] ?? 0)) : null,
                 'hidden_at' => $deleted ? $createdAt : null,
                 'hidden_user_id' => null,
                 'ip_address' => null,
-                'is_private' => 0,
-                'is_approved' => 1,
-            ];
+                'is_private' => 1 - $isApproved, // as flarum/approval does
+                'is_approved' => $isApproved,
+            ], $missing);
 
             $inserted++;
 
@@ -196,6 +201,10 @@ final class PostsImporter extends AbstractImporter
         if ($this->auOrphan > 0) {
             $this->state->addAudit('posts', 'orphan_post',
                 'post without an existing discussion -> skipped', $this->auOrphan);
+        }
+        if ($this->renderer->addedAttach > 0) {
+            $this->state->addAudit('posts', 'attach_added_below',
+                'attachment not placed in the text -> shown at the end of the post, as in XF', $this->renderer->addedAttach);
         }
         if ($this->renderer->missingAttach > 0) {
             $this->state->addAudit('posts', 'attach_missing',

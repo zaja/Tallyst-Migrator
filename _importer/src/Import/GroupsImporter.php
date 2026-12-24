@@ -7,12 +7,8 @@
  *   XF 2 (Members)                  -> Flarum 3 (Member)   [implicit membership]
  *   XF 3 (Administrative)           -> Flarum 1 (Admin)
  *   XF 4 (Moderator)                -> Flarum 4 (Mod)
- * Other XF groups (Super Moderators, Banned, Listings, Commercial, Premium)
+ * These four ids are the same in every XenForo installation. Other XF groups
  * are created as NEW Flarum groups (auto id > 4), with reconciliation by name.
- *
- * Note: XF group 52 'Banned' is treated as a suspension at the user level
- * (UsersImporter), so it is NOT assigned membership, but we create the group
- * anyway for record-keeping/mapping.
  */
 
 declare(strict_types=1);

@@ -36,6 +36,17 @@ define('XFFM_XF_CONFIG', XFFM_XF_ROOT . '/src/config.php');
  * The code (PHP) stays in _exporter/ because it must run through the browser.
  */
 $dataDirCandidate = dirname(XFFM_XF_ROOT) . '/exporter_data';
+
+// Files created by root could not be used by the web console afterwards. Stop before
+// creating any, unless the forum or an earlier export belongs to root anyway.
+if (PHP_SAPI === 'cli' && function_exists('posix_geteuid') && posix_geteuid() === 0
+    && fileowner(XFFM_XF_ROOT) !== 0 && (!is_dir($dataDirCandidate) || fileowner($dataDirCandidate) !== 0)) {
+    $owner = posix_getpwuid((int) fileowner(XFFM_XF_ROOT));
+    fwrite(STDERR, "Do not run the exporter as root: the web console could not use the files afterwards.\n"
+        . "Nothing was changed. Run it as the owner of the forum:\n\n  sudo -u " . ($owner['name'] ?? '#' . fileowner(XFFM_XF_ROOT))
+        . ' php ' . implode(' ', array_map('strval', $argv ?? [])) . "\n");
+    exit(1);
+}
 if (!is_dir($dataDirCandidate)) {
     @mkdir($dataDirCandidate, 0750, true);
 }

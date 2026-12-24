@@ -1,0 +1,62 @@
+# Local development environment, NOT for production (known passwords, debug on).
+name: tallyst-dev
+
+services:
+  app:
+    build: ./docker
+    ports:
+      - "127.0.0.1:8080:80"
+    environment:
+      DB_HOST: db
+      DB_NAME: flarum
+      DB_USER: flarum
+      DB_PASS: flarum
+      XFIM_HOME: /var/www/flarum_import
+    volumes:
+      - flarum:/var/www/flarum
+      - import:/var/www/flarum_import
+      - composer-cache:/var/www/.composer
+      # Live code from the repo
+      - ../_importer:/var/www/flarum/_importer:ro
+      - ../_exporter:/var/www/exporter_src:ro
+      - ../_redirect:/var/www/packages/xf-redirect:ro
+      - ./tests:/var/www/dev-tests:ro
+      # Drop zone for the export set (vol_*.tar + export_manifest.json)
+      - ./incoming:/var/www/flarum_import/incoming
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost/"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 600s
+
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: flarum
+      MARIADB_USER: flarum
+      MARIADB_PASSWORD: flarum
+      MARIADB_ROOT_PASSWORD: root
+    command: ["--innodb-buffer-pool-size=1G", "--max-allowed-packet=256M", "--innodb-flush-log-at-trx-commit=2"]
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Catches every outgoing mail, nothing reaches real users
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:8025:8025"
+
+volumes:
+  flarum:
+  import:
+  composer-cache:
+  db:

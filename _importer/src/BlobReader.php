@@ -3,7 +3,7 @@
  * BlobReader — streaming reader for JSONL files from the extracted blob.
  *
  * Memory-safe: reads line by line (generator), never loading the entire
- * file (posts.jsonl is ~555 MB). Supports resume by skipping the first N
+ * file (posts.jsonl can be very large). Supports resume by skipping the first N
  * lines (cursor = number of rows already processed).
  */
 
@@ -87,5 +87,25 @@ final class BlobReader
         } finally {
             fclose($fp);
         }
+    }
+
+    /**
+     * Attachments by the post or message they belong to.
+     *
+     * @param string $type content_type in attachments.jsonl
+     * @return array<int,array<int,int>> content_id => attachment ids
+     */
+    public static function attachmentsOf(string $type): array
+    {
+        $out = [];
+        $reader = new self('attachments.jsonl');
+        if ($reader->exists()) {
+            foreach ($reader->each() as [, $a]) {
+                if (($a['content_type'] ?? '') === $type) {
+                    $out[(int) $a['content_id']][] = (int) $a['attachment_id'];
+                }
+            }
+        }
+        return $out;
     }
 }

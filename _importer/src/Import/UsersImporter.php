@@ -4,13 +4,15 @@
  *
  * Key decisions:
  *  - ID preservation: Flarum user.id = XF user_id, EXCEPT when reconciliation applies.
- *  - Reconciliation: if an existing Flarum user matches by email or username,
- *    the XF user is MAPPED onto it (no new row). Special case: XF superadmin
- *    (zaja) -> existing Flarum admin; the XF email + bcrypt + join date are taken over.
+ *  - Reconciliation: if an existing Flarum user matches by username,
+ *    the XF user is MAPPED onto it (no new row). The XF email,
+ *    bcrypt password and join date are taken over.
  *  - Username: sanitized into Flarum format, original goes into nickname.
  *  - Password: bcrypt passthrough; anything else (vBulletin/none) -> empty (reset required).
- *  - State: banned (flag OR XF group 52) -> suspended_until (far future).
+ *  - State: rejected or disabled in XF -> suspended, they could not log in there either.
+ *    Banned -> suspended_until (the XF end date, or far future if permanent).
  *  - Groups: membership is written only for non-implicit groups (not Guest/Member).
+ *    Flarum Admin requires XF's own is_admin flag, not just the group.
  *
  * Counters (discussion_count/comment_count) stay 0 — recalculation at the end.
  */
@@ -24,8 +26,11 @@ use XFIM\Support\Username;
 final class UsersImporter extends AbstractImporter
 {
     private const BATCH = 500;
-    private const BANNED_GROUP_XF = 52;
-    private const SUSPEND_UNTIL = '2099-01-01 00:00:00';
+    private const PERMANENT_BAN_UNTIL = '2099-01-01 00:00:00';
+    private const FLARUM_ADMIN_GROUP = 1;
+
+    /** @var array<string,string> */
+    private array $missing = [];
 
     /** Flarum implicit groups — membership is NOT written. */
     private const IMPLICIT_FLARUM_GROUPS = [2, 3];
@@ -48,10 +53,12 @@ final class UsersImporter extends AbstractImporter
             throw new \RuntimeException('No group mapping — run the "groups" phase before "users".');
         }
 
+        $this->missing = $this->missingColumns('users');
+
         // Preload existing Flarum users for reconciliation + uniqueness.
         // IMPORTANT: reconciliation goes EXCLUSIVELY by username. Email match is
         // deliberately excluded because the installation admin email may by chance
-        // equal the email of some ordinary XF user (e.g. hanja) -> wrong merge.
+        // equal the email of some ordinary XF user -> wrong merge.
         $byUsername = [];        // lower(username) => flarum_id
         $flarumEmailById = [];   // flarum_id => lower(email)
         $usedUsernames = [];     // lower(username) => true
@@ -63,6 +70,19 @@ final class UsersImporter extends AbstractImporter
             $flarumEmailById[(int) $u->id] = $em;
             $usedUsernames[$un] = true;
             $usedEmails[$em] = true;
+        }
+
+        // Merging hands over the account, password included. A Flarum admin may only
+        // be merged with an XF admin, not with any member who has the same username.
+        $flarumAdmins = array_fill_keys(array_map('intval', $this->db->table('group_user')
+            ->where('group_id', self::FLARUM_ADMIN_GROUP)->pluck('user_id')->all()), true);
+
+        // An existing Flarum user (usually the admin, id 1) can hold the id of a
+        // different XenForo user. That XenForo user then gets a new id above all others.
+        $takenIds = array_fill_keys(array_keys($flarumEmailById), true);
+        $nextId = max(array_keys($flarumEmailById) ?: [0]);
+        foreach ($reader->each() as [, $u]) {
+            $nextId = max($nextId, (int) $u['user_id']);
         }
 
         $task = $this->state->getTask($this->name());
@@ -88,6 +108,12 @@ final class UsersImporter extends AbstractImporter
             $matchId = ($origName !== '' && isset($byUsername[mb_strtolower($origName)]))
                 ? $byUsername[mb_strtolower($origName)]
                 : null;
+
+            if ($matchId !== null && isset($flarumAdmins[$matchId]) && empty($row['is_admin'])) {
+                $this->state->addAudit('users', 'admin_name_not_merged',
+                    'XF member with the username of a Flarum admin -> separate account with a changed username', 1);
+                $matchId = null;
+            }
 
             if ($matchId !== null) {
                 // Release the matched user's old email, reserve the new (XF) email,
@@ -122,10 +148,11 @@ final class UsersImporter extends AbstractImporter
             }
 
             $confirmed = $this->isConfirmed((string) ($row['user_state'] ?? ''));
-            $banned = $this->isBanned($row, $groupMap);
+            $bannedUntil = $this->bannedUntil($row);
 
-            $insertBuffer[] = [
-                'id' => $xfId,
+            $flarumId = isset($takenIds[$xfId]) ? ++$nextId : $xfId;
+            $insertBuffer[] = array_diff_key([
+                'id' => $flarumId,
                 'username' => $username,
                 'nickname' => mb_substr($origName, 0, 100) ?: null,
                 'email' => $email,
@@ -135,11 +162,11 @@ final class UsersImporter extends AbstractImporter
                 'last_seen_at' => $this->dt((int) ($row['last_activity'] ?? 0)),
                 'discussion_count' => 0,
                 'comment_count' => 0,
-                'suspended_until' => $banned ? self::SUSPEND_UNTIL : null,
-                'suspend_reason' => $banned ? 'Migrated from XenForo (ban)' : null,
-            ];
-            $idPairs[$xfId] = $xfId;
-            $this->applyMemberships($xfId, $row, $groupMap, $groupUserBuffer);
+                'suspended_until' => $bannedUntil,
+                'suspend_reason' => $bannedUntil !== null ? 'Migrated from XenForo' : null,
+            ], $this->missing);
+            $idPairs[$xfId] = $flarumId;
+            $this->applyMemberships($flarumId, $row, $groupMap, $groupUserBuffer);
             $inserted++;
             $processed++;
 
@@ -184,7 +211,7 @@ final class UsersImporter extends AbstractImporter
 
     /**
      * Reconciliation of an existing user: take over the XF email + password + join date
-     * + nickname + email confirmation. (User's decision for the superadmin.)
+     * + nickname + email confirmation.
      *
      * @param array<string,mixed> $row
      */
@@ -210,7 +237,7 @@ final class UsersImporter extends AbstractImporter
             $update['joined_at'] = $joined;
         }
 
-        $this->db->table('users')->where('id', $flarumId)->update($update);
+        $this->db->table('users')->where('id', $flarumId)->update(array_diff_key($update, $this->missing));
         $this->state->addAudit('users', 'reconciled',
             'XF user merged with an existing Flarum user (email/username match)', 1);
     }
@@ -236,10 +263,13 @@ final class UsersImporter extends AbstractImporter
         $joinedAt = $this->dt((int) ($row['register_date'] ?? 0)) ?? date('Y-m-d H:i:s');
         $seen = [];
         foreach (array_unique($xfGroups) as $xfG) {
-            if ($xfG === self::BANNED_GROUP_XF) {
-                continue; // ban -> suspension, not membership
-            }
             $flG = $groupMap[$xfG] ?? null;
+            if ($flG === self::FLARUM_ADMIN_GROUP && empty($row['is_admin'])) {
+                // In XF the group alone does not make an admin; in Flarum it would
+                $this->state->addAudit('users', 'admin_group_without_admin',
+                    'member of the administrator group who is not an XF admin -> not made a Flarum admin', 1);
+                continue;
+            }
             if ($flG === null || in_array($flG, self::IMPLICIT_FLARUM_GROUPS, true)) {
                 continue;
             }
@@ -276,19 +306,19 @@ final class UsersImporter extends AbstractImporter
     }
 
     /**
+     * Until when the user is suspended, or null if they are not.
+     *
      * @param array<string,mixed> $row
-     * @param array<int,int> $groupMap
      */
-    private function isBanned(array $row, array $groupMap): bool
+    private function bannedUntil(array $row): ?string
     {
-        if (!empty($row['is_banned'])) {
-            return true;
+        if (in_array($row['user_state'] ?? '', ['rejected', 'disabled'], true)) {
+            return self::PERMANENT_BAN_UNTIL;
         }
-        $groups = [(int) ($row['user_group_id'] ?? 0)];
-        foreach ((array) ($row['secondary_group_ids'] ?? []) as $g) {
-            $groups[] = (int) $g;
+        if (empty($row['is_banned'])) {
+            return null;
         }
-        return in_array(self::BANNED_GROUP_XF, $groups, true);
+        return $this->dt((int) ($row['ban_end_date'] ?? 0)) ?? self::PERMANENT_BAN_UNTIL;
     }
 
     /**

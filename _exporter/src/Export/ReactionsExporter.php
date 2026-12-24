@@ -1,6 +1,6 @@
 <?php
 /**
- * ReactionsExporter — xf_reaction_content -> reactions.jsonl (~305k).
+ * ReactionsExporter — xf_reaction_content -> reactions.jsonl.
  *
  * LOSSLESS: every "who reacted with what" record. content_type determines what
  * the reaction refers to (post / conversation_message / profile_post...).

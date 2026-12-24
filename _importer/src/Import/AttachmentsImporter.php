@@ -12,7 +12,7 @@
  * Source of the originals (NEW FORMAT): the exporter delivers all attachments in the
  * `files/` bundle inside the blob, and the mapping attachment_id -> staged_path is in
  * `files_attachments.jsonl`. The source file = XFIM_BLOB_DIR/files/{staged_path}
- * (e.g. files/attachments/0/1-zetor.jpg). There is no longer any dependency on the raw
+ * (e.g. files/attachments/0/1-photo.jpg). There is no longer any dependency on the raw
  * XF tree (internal_data/attachments) nor the XFIM_ATTACH_SRC env variable.
  *
  * MUST run BEFORE 'posts' (posts embed uuid/url). fof links files to posts by
@@ -57,6 +57,10 @@ final class AttachmentsImporter extends AbstractImporter
         $reader = $this->reader('attachments.jsonl');
         if (!$reader->exists()) {
             $this->log('attachments.jsonl does not exist — skipping.');
+            return;
+        }
+        if (!$this->db->getSchemaBuilder()->hasTable('fof_upload_files')) {
+            $this->log('fof/upload is not enabled — skipping.');
             return;
         }
 
@@ -201,7 +205,7 @@ final class AttachmentsImporter extends AbstractImporter
 
     /**
      * Load files_attachments.jsonl into the map attachment_id => staged_path.
-     * staged_path is relative to `files/` (e.g. "attachments/0/1-zetor.jpg").
+     * staged_path is relative to `files/` (e.g. "attachments/0/1-photo.jpg").
      */
     private function loadStagedMap(): void
     {

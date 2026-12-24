@@ -1,0 +1,16 @@
+#!/bin/bash
+# Back to the freshly installed forum: database, imported media, import state.
+# Does not touch incoming/. Pass --keep-blob to skip unpacking again.
+set -euo pipefail
+cd /var/www/flarum
+[ -s storage/dev-clean.sql ] || { echo "No clean snapshot found" >&2; exit 1; }
+
+db() { MYSQL_PWD="$DB_PASS" mariadb --skip-ssl -h "$DB_HOST" -u "$DB_USER" "$@"; }
+db -e "DROP DATABASE \`$DB_NAME\`; CREATE DATABASE \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+db "$DB_NAME" < storage/dev-clean.sql
+
+rm -rf public/assets/files/* public/assets/avatars/*
+rm -rf "$XFIM_HOME"/state/* "$XFIM_HOME"/logs/* "$XFIM_HOME"/redirects.jsonl
+[ "${1:-}" = "--keep-blob" ] || rm -rf "$XFIM_HOME"/blob/*
+php flarum cache:clear
+echo "Flarum is clean again."
